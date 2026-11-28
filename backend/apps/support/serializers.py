@@ -8,7 +8,15 @@ class SupportMessageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SupportMessage
-        fields = ["id", "sender", "sender_name", "body", "created_at", "read_at"]
+        fields = [
+            "id",
+            "sender",
+            "sender_name",
+            "body",
+            "created_at",
+            "delivered_at",
+            "read_at",
+        ]
         read_only_fields = fields
 
 

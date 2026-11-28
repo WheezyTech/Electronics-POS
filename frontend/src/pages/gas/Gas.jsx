@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import ReceiptPreview from "../../components/ReceiptPreview";
@@ -156,9 +157,15 @@ const buildGasReceipt = (transaction, label) => {
 
 export default function Gas() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
   const canManageGas = user?.is_superuser || ["ADMINISTRATOR", "STORE_MANAGER"].includes(user?.role);
   const canReceiveGas = canManageGas || ["SUPERVISOR", "GAS_LPG_CASHIER", "CASHIER"].includes(user?.role);
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState(() =>
+    ["overview", "refill", "exchange", "sale", "purchase", "sales", "stock", "setup"].includes(requestedTab)
+      ? requestedTab
+      : "overview"
+  );
   const [brands, setBrands] = useState([]);
   const [sizes, setSizes] = useState([]);
   const [locations, setLocations] = useState([]);

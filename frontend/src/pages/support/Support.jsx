@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Bot,
   Check,
+  CheckCheck,
   Circle,
   Headphones,
   MessageCircle,
@@ -109,10 +110,10 @@ export default function Support() {
     };
   }, [activeConversationId, mode]);
 
-  const addBotMessage = (sender, body) => {
+  const addBotMessage = (sender, body, steps = []) => {
     setBotMessages((current) => [
       ...current,
-      { id: `${Date.now()}-${Math.random()}`, sender, body },
+      { id: `${Date.now()}-${Math.random()}`, sender, body, steps },
     ]);
   };
 
@@ -170,7 +171,7 @@ export default function Support() {
       addBotMessage("user", body);
       try {
         const response = await api.post("/support/help/", { question: body });
-        addBotMessage("bot", response.data.answer);
+        addBotMessage("bot", response.data.answer, response.data.steps || []);
         if (response.data.handoff) setMode("select_role");
       } catch (requestError) {
         setError(
@@ -450,6 +451,30 @@ export default function Support() {
                           : "rounded-bl-md border border-slate-200 bg-white text-slate-800"
                       }`}>
                         <p className="whitespace-pre-wrap text-sm leading-6">{message.body}</p>
+                        {message.sender === "bot" && message.steps?.length > 0 && (
+                          <ol className="mt-3 space-y-2 border-t border-slate-200 pt-3">
+                            {message.steps.map((step, index) => (
+                              <li key={`${step.path}-${step.label}`}>
+                                <Link
+                                  to={step.path}
+                                  className="flex items-start gap-3 rounded-lg bg-blue-50 p-3 text-blue-800 transition hover:bg-blue-100 hover:text-blue-950"
+                                >
+                                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-blue-700 text-xs font-bold text-white">
+                                    {index + 1}
+                                  </span>
+                                  <span>
+                                    <span className="block text-sm font-semibold underline decoration-blue-300 underline-offset-2">
+                                      {step.label}
+                                    </span>
+                                    <span className="mt-0.5 block text-xs leading-5 text-slate-600">
+                                      {step.description}
+                                    </span>
+                                  </span>
+                                </Link>
+                              </li>
+                            ))}
+                          </ol>
+                        )}
                         <p className={`mt-1 text-[10px] ${isOwnMessage ? "text-blue-100" : "text-slate-400"}`}>
                           {mode === "bot" && !isOwnMessage
                             ? "System guide"
@@ -457,7 +482,23 @@ export default function Support() {
                               ? message.sender_name
                               : formatTime(message.created_at)}
                           {mode === "chat" && isOwnMessage && (
-                            <Check className="ml-1 inline" size={12} />
+                            message.read_at ? (
+                              <span className="ml-2 inline-flex items-center gap-1 font-medium text-sky-300">
+                                <CheckCheck size={14} /> Read
+                              </span>
+                            ) : message.delivered_at ? (
+                              <CheckCheck
+                                aria-label="Delivered"
+                                className="ml-1 inline text-blue-200"
+                                size={14}
+                              />
+                            ) : (
+                              <Check
+                                aria-label="Sent"
+                                className="ml-1 inline text-blue-200"
+                                size={14}
+                              />
+                            )
                           )}
                         </p>
                       </article>

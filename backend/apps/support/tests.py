@@ -51,8 +51,19 @@ class SupportChatTests(TestCase):
 
         self.assertEqual(sales_response.status_code, 200)
         self.assertEqual(sales_response.data["path"], "/sales")
+        self.assertEqual(sales_response.data["steps"][0]["path"], "/sales")
+        self.assertIn("description", sales_response.data["steps"][0])
         self.assertFalse(sales_response.data["handoff"])
         self.assertEqual(new_user_response.data["topic"], "Getting started")
+        gas_response = self.client.post(
+            "/api/support/help/",
+            {"question": "How do I record an LPG refill?"},
+            format="json",
+        )
+        self.assertIn(
+            "/gas?tab=refill",
+            [step["path"] for step in gas_response.data["steps"]],
+        )
         self.assertEqual(handoff_response.status_code, 200)
         self.assertTrue(handoff_response.data["handoff"])
 
@@ -111,7 +122,35 @@ class SupportChatTests(TestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["notification_status"], "not_needed")
+        self.assertIsNotNone(response.data["message"]["delivered_at"])
         send_email.assert_not_called()
+
+    def test_opening_conversation_marks_messages_read(self):
+        conversation = SupportConversation.objects.create(
+            requester=self.requester,
+            recipient=self.manager,
+            recipient_role="STORE_MANAGER",
+        )
+        message = SupportMessage.objects.create(
+            conversation=conversation,
+            sender=self.requester,
+            body="Please check my question.",
+        )
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.get(
+            f"/api/support/conversations/{conversation.pk}/messages/",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        message.refresh_from_db()
+        self.assertIsNotNone(message.delivered_at)
+        self.assertIsNotNone(message.read_at)
+        self.client.force_authenticate(self.requester)
+        sender_response = self.client.get(
+            f"/api/support/conversations/{conversation.pk}/messages/",
+        )
+        self.assertIsNotNone(sender_response.data[0]["read_at"])
 
     @patch(
         "apps.support.views._send_resend_email",

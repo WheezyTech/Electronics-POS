@@ -210,13 +210,15 @@ class SupportConversationListCreateView(APIView):
             recipient=recipient,
             recipient_role=role_key,
         )
+        recipient_is_online = _is_online(recipient)
         message = SupportMessage.objects.create(
             conversation=conversation,
             sender=request.user,
             body=message_serializer.validated_data["body"],
+            delivered_at=timezone.now() if recipient_is_online else None,
         )
         notification_status = "not_needed"
-        if not _is_online(recipient):
+        if not recipient_is_online:
             notification_status = (
                 "sent" if _send_offline_notification(conversation, message)
                 else "failed"
@@ -237,9 +239,22 @@ class SupportConversationMessagesView(APIView):
     def get(self, request, conversation_id):
         conversation = _get_conversation(conversation_id, request.user)
         now = timezone.now()
+        other_user = (
+            conversation.recipient
+            if conversation.requester_id == request.user.pk
+            else conversation.requester
+        )
         conversation.messages.exclude(sender=request.user).filter(
             read_at__isnull=True,
         ).update(read_at=now)
+        conversation.messages.exclude(sender=request.user).filter(
+            delivered_at__isnull=True,
+        ).update(delivered_at=now)
+        if _is_online(other_user):
+            conversation.messages.filter(
+                sender=request.user,
+                delivered_at__isnull=True,
+            ).update(delivered_at=now)
         messages = conversation.messages.select_related("sender").all()
         return Response(SupportMessageSerializer(messages, many=True).data)
 
@@ -261,8 +276,12 @@ class SupportConversationMessagesView(APIView):
             if conversation.recipient_id == request.user.pk
             else conversation.recipient
         )
+        recipient_is_online = _is_online(recipient)
+        if recipient_is_online:
+            message.delivered_at = timezone.now()
+            message.save(update_fields=["delivered_at"])
         notification_status = "not_needed"
-        if not _is_online(recipient):
+        if not recipient_is_online:
             notification_status = (
                 "sent" if _send_offline_notification(conversation, message)
                 else "failed"
@@ -379,12 +398,53 @@ class SupportHelpView(APIView):
                 "/settings",
             ),
         ]
+        steps_by_topic = {
+            "Getting started": [
+                {"label": "Dashboard", "path": "/dashboard", "description": "Start from your role-specific home page."},
+                {"label": "Point of Sale", "path": "/pos", "description": "Open the sales screen when you are ready to make a sale."},
+                {"label": "Sales history", "path": "/sales", "description": "Review transactions after completing a sale."},
+            ],
+            "Sales": [
+                {"label": "Open Sales history", "path": "/sales", "description": "Filter transactions by date, cashier, location, or payment method."},
+                {"label": "Open Point of Sale", "path": "/pos", "description": "Record a new sale."},
+            ],
+            "Gas & LPG": [
+                {"label": "Gas overview", "path": "/gas?tab=overview", "description": "See full and empty cylinder stock."},
+                {"label": "Gas refill", "path": "/gas?tab=refill", "description": "Record a refill transaction."},
+                {"label": "Empty exchange", "path": "/gas?tab=exchange", "description": "Exchange an empty cylinder for a full one."},
+                {"label": "New cylinder sale", "path": "/gas?tab=sale", "description": "Record a cylinder sale."},
+                {"label": "Gas purchase", "path": "/gas?tab=purchase", "description": "Receive full cylinders and return empties to the supplier."},
+                {"label": "Gas sales history", "path": "/gas?tab=sales", "description": "Review refills, exchanges, and cylinder sales."},
+            ],
+            "Inventory": [
+                {"label": "Open Inventory", "path": "/inventory", "description": "Review product stock and available inventory actions."},
+            ],
+            "Purchasing": [
+                {"label": "Product purchasing", "path": "/purchasing", "description": "Record supplier purchases and receive product stock."},
+                {"label": "Gas cylinder purchase", "path": "/gas?tab=purchase", "description": "Receive full cylinders and return empties."},
+            ],
+            "Reports": [
+                {"label": "Open Reports", "path": "/reports", "description": "View the reports available to your role."},
+            ],
+            "Returns": [
+                {"label": "Open Returns", "path": "/returns", "description": "Find a sale and review eligible return or refund actions."},
+            ],
+            "Products": [
+                {"label": "Open Products", "path": "/products", "description": "Browse and manage the product catalogue."},
+                {"label": "Open Barcodes", "path": "/barcodes", "description": "Search and print product barcodes."},
+            ],
+            "Staff and accounts": [
+                {"label": "Administrator settings", "path": "/settings", "description": "Manage users and system configuration."},
+                {"label": "Store Setup", "path": "/store-setup", "description": "Manage store-level setup."},
+            ],
+        }
         for keywords, title, answer, path in topics:
             if any(keyword in normalized for keyword in keywords):
                 return Response({
                     "answer": answer,
                     "topic": title,
                     "path": path,
+                    "steps": steps_by_topic[title],
                     "handoff": False,
                 })
         return Response({

@@ -47,6 +47,7 @@ class SupportMessage(models.Model):
     )
     body = models.TextField(max_length=4000)
     created_at = models.DateTimeField(auto_now_add=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
     read_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
