@@ -29,6 +29,42 @@ const formatTime = (value) => value
     })
   : "";
 
+const createBotChat = () => {
+  const now = new Date().toISOString();
+  return {
+    id: `${Date.now()}-${Math.random()}`,
+    title: "New bot chat",
+    updated_at: now,
+    messages: [
+      {
+        id: "welcome",
+        sender: "bot",
+        body: "Hi! I can guide you around Electronics POS. Ask where to find something, such as sales, stock, gas refills, or reports. Type “I want to talk to an agent” to contact a team member.",
+        created_at: now,
+      },
+    ],
+  };
+};
+
+const loadBotChats = (userId) => {
+  if (!userId) return [];
+  try {
+    const stored = JSON.parse(
+      localStorage.getItem(`support_bot_chats:${userId}`) || "[]",
+    );
+    return Array.isArray(stored)
+      ? stored.filter((chat) => (
+          chat
+          && typeof chat.id === "string"
+          && typeof chat.title === "string"
+          && Array.isArray(chat.messages)
+        ))
+      : [];
+  } catch {
+    return [];
+  }
+};
+
 export default function Support() {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -38,13 +74,12 @@ export default function Support() {
   const [conversations, setConversations] = useState([]);
   const [activeConversationId, setActiveConversationId] = useState(linkedConversationId);
   const [messages, setMessages] = useState([]);
-  const [botMessages, setBotMessages] = useState([
-    {
-      id: "welcome",
-      sender: "bot",
-      body: "Hi! I can guide you around Electronics POS. Ask where to find something, such as sales, stock, gas refills, or reports. Type “I want to talk to an agent” to contact a team member.",
-    },
-  ]);
+  const [botHistory, setBotHistory] = useState(() => {
+    const chats = loadBotChats(user?.id);
+    if (chats.length) return { chats, activeId: chats[0].id };
+    const firstChat = createBotChat();
+    return { chats: [firstChat], activeId: firstChat.id };
+  });
   const [mode, setMode] = useState(linkedConversationId ? "chat" : "bot");
   const [role, setRole] = useState("");
   const [recipients, setRecipients] = useState([]);
@@ -57,6 +92,18 @@ export default function Support() {
     () => conversations.find((item) => item.id === activeConversationId),
     [activeConversationId, conversations],
   );
+  const activeBotChat = useMemo(
+    () => botHistory.chats.find((chat) => chat.id === botHistory.activeId),
+    [botHistory],
+  );
+
+  useEffect(() => {
+    if (!user?.id) return;
+    localStorage.setItem(
+      `support_bot_chats:${user.id}`,
+      JSON.stringify(botHistory.chats),
+    );
+  }, [botHistory.chats, user?.id]);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -110,11 +157,31 @@ export default function Support() {
     };
   }, [activeConversationId, mode]);
 
-  const addBotMessage = (sender, body, steps = []) => {
-    setBotMessages((current) => [
+  const addBotMessage = (chatId, sender, body, steps = []) => {
+    setBotHistory((current) => ({
       ...current,
-      { id: `${Date.now()}-${Math.random()}`, sender, body, steps },
-    ]);
+      chats: current.chats.map((chat) => {
+        if (chat.id !== chatId) return chat;
+        const messages = [
+          ...chat.messages,
+          {
+            id: `${Date.now()}-${Math.random()}`,
+            sender,
+            body,
+            steps,
+            created_at: new Date().toISOString(),
+          },
+        ];
+        return {
+          ...chat,
+          title: chat.title === "New bot chat" && sender === "user"
+            ? body.slice(0, 40) || "New bot chat"
+            : chat.title,
+          updated_at: new Date().toISOString(),
+          messages,
+        };
+      }),
+    }));
   };
 
   const selectRole = async (roleValue) => {
@@ -159,6 +226,31 @@ export default function Support() {
     setNotice("");
   };
 
+  const startNewBotChat = () => {
+    const chat = createBotChat();
+    setBotHistory((current) => ({
+      chats: [chat, ...current.chats],
+      activeId: chat.id,
+    }));
+    setMode("bot");
+    setActiveConversationId("");
+    setMessages([]);
+    setSelectedRecipient(null);
+    setSearchParams({});
+    setError("");
+    setNotice("");
+  };
+
+  const openBotChat = (chatId) => {
+    setBotHistory((current) => ({ ...current, activeId: chatId }));
+    setMode("bot");
+    setActiveConversationId("");
+    setMessages([]);
+    setSearchParams({});
+    setError("");
+    setNotice("");
+  };
+
   const sendMessage = async (event) => {
     event.preventDefault();
     const body = draft.trim();
@@ -168,10 +260,16 @@ export default function Support() {
     setNotice("");
 
     if (mode === "bot") {
-      addBotMessage("user", body);
+      const chatId = botHistory.activeId;
+      addBotMessage(chatId, "user", body);
       try {
         const response = await api.post("/support/help/", { question: body });
-        addBotMessage("bot", response.data.answer, response.data.steps || []);
+        addBotMessage(
+          chatId,
+          "bot",
+          response.data.answer,
+          response.data.steps || [],
+        );
         if (response.data.handoff) setMode("select_role");
       } catch (requestError) {
         setError(
@@ -227,7 +325,7 @@ export default function Support() {
     }
   };
 
-  const transcript = mode === "bot" ? botMessages : messages;
+  const transcript = mode === "bot" ? activeBotChat?.messages || [] : messages;
   const otherUser = activeConversation?.other_user;
   const selectedRoleLabel = recipientRoles.find(
     (item) => item.value === role,
@@ -265,24 +363,49 @@ export default function Support() {
           <div className="border-b border-slate-200 p-4">
             <button
               type="button"
-              onClick={startBot}
+              onClick={() => openBotChat(botHistory.activeId)}
               className="flex w-full items-center gap-3 rounded-xl bg-blue-50 p-3 text-left text-sm font-semibold text-blue-800 hover:bg-blue-100"
             >
               <Bot size={19} />
-              Ask the system guide
+              Continue bot chat
             </button>
           </div>
           <div className="flex items-center justify-between px-4 pb-2 pt-4">
-            <h2 className="text-sm font-bold text-slate-800">Your chats</h2>
+            <h2 className="text-sm font-bold text-slate-800">Bot chat history</h2>
             <button
               type="button"
-              onClick={startBot}
+              onClick={startNewBotChat}
               className="text-xs font-semibold text-blue-700 hover:underline"
             >
-              New help
+              New bot chat
             </button>
           </div>
           <div className="flex-1 overflow-y-auto px-2 pb-3">
+            {botHistory.chats.map((chat) => (
+              <button
+                type="button"
+                key={chat.id}
+                onClick={() => openBotChat(chat.id)}
+                className={`mb-1 w-full rounded-xl p-3 text-left transition ${
+                  mode === "bot" && botHistory.activeId === chat.id
+                    ? "bg-blue-50"
+                    : "hover:bg-slate-50"
+                }`}
+              >
+                <span className="block truncate text-sm font-semibold text-slate-800">
+                  {chat.title}
+                </span>
+                <span className="mt-1 block truncate text-xs text-slate-500">
+                  {chat.messages[chat.messages.length - 1]?.body || "No messages yet"}
+                </span>
+                <span className="mt-1 block text-[10px] text-slate-400">
+                  {formatTime(chat.updated_at)}
+                </span>
+              </button>
+            ))}
+            <h2 className="px-3 pb-2 pt-4 text-xs font-bold uppercase tracking-wide text-slate-500">
+              Human support chats
+            </h2>
             {conversations.map((conversation) => (
               <button
                 type="button"

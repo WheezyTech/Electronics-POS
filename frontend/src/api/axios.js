@@ -11,7 +11,25 @@ const api = axios.create({
   },
 });
 
+const isPublicRoute = () => {
+  const path = window.location.hash.startsWith("#/")
+    ? window.location.hash.slice(1).split("?")[0]
+    : window.location.pathname;
+  return [
+    "/",
+    "/about",
+    "/services",
+    "/contact",
+    "/login",
+    "/forgot-password",
+    "/reset-password",
+    "/verify-email",
+  ].includes(path);
+};
+
 api.interceptors.request.use((config) => {
+  if (config.skipAuth) return config;
+
   const token = localStorage.getItem("access_token");
 
   if (token) {
@@ -28,6 +46,7 @@ api.interceptors.response.use(
 
     if (
       error.response?.status === 401 &&
+      !originalRequest.skipAuth &&
       !originalRequest._retry &&
       localStorage.getItem("refresh_token")
     ) {
@@ -49,7 +68,9 @@ api.interceptors.response.use(
       } catch {
         localStorage.removeItem("access_token");
         localStorage.removeItem("refresh_token");
-        window.location.href = "/login";
+        if (!isPublicRoute()) {
+          window.location.href = "/login";
+        }
       }
     }
 

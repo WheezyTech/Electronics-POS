@@ -32,8 +32,8 @@ export default function PasswordReset() {
             uid,
             token,
             password,
-          })
-        : await api.post("/auth/password-reset/", { email });
+          }, { skipAuth: true })
+        : await api.post("/auth/password-reset/", { email }, { skipAuth: true });
       setMessage(response.data.detail);
     } catch (requestError) {
       const data = requestError.response?.data;
