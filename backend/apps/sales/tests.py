@@ -360,6 +360,20 @@ class SplitPaymentCheckoutTests(APITestCase):
             cost_price=Decimal("5.00"),
         )
 
+    def test_sale_item_response_includes_minimum_selling_price(self):
+        self.product.minimum_selling_price = Decimal("7.25")
+        self.product.save(update_fields=["minimum_selling_price"])
+
+        response = self.client.get(
+            reverse("sales-detail", args=[self.sale.id]),
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            response.data["items"][0]["minimum_selling_price"],
+            "7.25",
+        )
+
     def test_cashier_can_record_a_negotiated_item_price_above_minimum(self):
         self.product.minimum_selling_price = Decimal("9.00")
         self.product.save(update_fields=["minimum_selling_price"])

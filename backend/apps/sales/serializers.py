@@ -61,6 +61,12 @@ class SaleItemSerializer(serializers.ModelSerializer):
         decimal_places=2,
         read_only=True
     )
+    minimum_selling_price = serializers.DecimalField(
+        source="product.minimum_selling_price",
+        max_digits=12,
+        decimal_places=2,
+        read_only=True,
+    )
 
     class Meta:
         model = SaleItem
@@ -71,6 +77,7 @@ class SaleItemSerializer(serializers.ModelSerializer):
             "sku",
             "quantity",
             "unit_price",
+            "minimum_selling_price",
             "cost_price",
             "discount_amount",
             "line_total",

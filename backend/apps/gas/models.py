@@ -116,6 +116,111 @@ class GasStockMovement(models.Model):
         ]
 
 
+class GasAccessory(models.Model):
+    class AccessoryType(models.TextChoices):
+        BURNER = "BURNER", "Burner"
+        REGULATOR = "REGULATOR", "Regulator"
+        HOSE = "HOSE", "Hose / Pipe"
+        COOKER = "COOKER", "Cooker"
+        CONNECTOR = "CONNECTOR", "Connector"
+        OTHER = "OTHER", "Other"
+
+    name = models.CharField(max_length=150)
+    sku = models.CharField(max_length=50, blank=True)
+    accessory_type = models.CharField(
+        max_length=20,
+        choices=AccessoryType.choices,
+        default=AccessoryType.OTHER,
+    )
+    compatible_cylinder_size = models.CharField(max_length=50, blank=True)
+    description = models.TextField(blank=True)
+    cost_price = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    selling_price = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "compatible_cylinder_size", "sku"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["name", "compatible_cylinder_size", "sku"],
+                name="unique_gas_accessory_variant",
+            ),
+        ]
+
+    def __str__(self):
+        variant = f" ({self.compatible_cylinder_size})" if self.compatible_cylinder_size else ""
+        return f"{self.name}{variant}"
+
+
+class GasAccessoryStock(models.Model):
+    location = models.ForeignKey(
+        StockLocation,
+        on_delete=models.PROTECT,
+        related_name="gas_accessory_stocks",
+    )
+    accessory = models.ForeignKey(
+        GasAccessory,
+        on_delete=models.PROTECT,
+        related_name="stocks",
+    )
+    quantity = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["location", "accessory"],
+                name="unique_gas_accessory_stock",
+            ),
+        ]
+        ordering = ["location__name", "accessory__name"]
+
+
+class GasAccessoryStockMovement(models.Model):
+    class MovementType(models.TextChoices):
+        RECEIPT = "RECEIPT", "Stock Received"
+        ADJUSTMENT = "ADJUSTMENT", "Stock Adjustment"
+        SALE = "SALE", "Sold"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    transaction_id = models.UUIDField(default=uuid.uuid4, db_index=True)
+    location = models.ForeignKey(StockLocation, on_delete=models.PROTECT)
+    accessory = models.ForeignKey(GasAccessory, on_delete=models.PROTECT)
+    movement_type = models.CharField(max_length=20, choices=MovementType.choices)
+    quantity_delta = models.IntegerField()
+    quantity_before = models.PositiveIntegerField()
+    quantity_after = models.PositiveIntegerField()
+    unit_cost = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+    reference = models.CharField(max_length=100, blank=True)
+    notes = models.TextField(blank=True)
+    performed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(quantity_delta=0),
+                name="gas_accessory_movement_nonzero",
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity_after=F("quantity_before") + F("quantity_delta")),
+                name="gas_accessory_movement_consistent",
+            ),
+        ]
+
+
 class CylinderDeposit(models.Model):
     class Status(models.TextChoices):
         OUTSTANDING = "OUTSTANDING", "Outstanding"
@@ -288,6 +393,13 @@ class GasPayment(models.Model):
         null=True,
         blank=True,
     )
+    gas_accessory_sale = models.ForeignKey(
+        "GasAccessorySale",
+        on_delete=models.CASCADE,
+        related_name="payments",
+        null=True,
+        blank=True,
+    )
     payment_method = models.CharField(max_length=20, choices=PaymentMethod.choices)
     amount = models.DecimalField(
         max_digits=14,
@@ -307,13 +419,65 @@ class GasPayment(models.Model):
             models.CheckConstraint(
                 condition=(
                     Q(gas_refill__isnull=False, gas_exchange__isnull=True, cylinder_sale__isnull=True)
-                    | Q(gas_refill__isnull=True, gas_exchange__isnull=False, cylinder_sale__isnull=True)
-                    | Q(gas_refill__isnull=True, gas_exchange__isnull=True, cylinder_sale__isnull=False)
+                    & Q(gas_accessory_sale__isnull=True)
+                    | Q(gas_refill__isnull=True, gas_exchange__isnull=False, cylinder_sale__isnull=True, gas_accessory_sale__isnull=True)
+                    | Q(gas_refill__isnull=True, gas_exchange__isnull=True, cylinder_sale__isnull=False, gas_accessory_sale__isnull=True)
+                    | Q(gas_refill__isnull=True, gas_exchange__isnull=True, cylinder_sale__isnull=True, gas_accessory_sale__isnull=False)
                 ),
                 name="gas_payment_one_transaction",
             ),
         ]
         ordering = ["created_at"]
+
+
+class GasAccessorySale(models.Model):
+    reference = models.CharField(max_length=50, unique=True)
+    location = models.ForeignKey(StockLocation, on_delete=models.PROTECT)
+    customer_name = models.CharField(max_length=150, blank=True)
+    customer_phone = models.CharField(max_length=30, blank=True)
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2)
+    tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+    tax_included = models.BooleanField(default=False)
+    payment_method = models.CharField(
+        max_length=20,
+        choices=GasRefill.PaymentMethod.choices,
+        blank=True,
+        default="",
+    )
+    transaction_reference = models.CharField(max_length=100, blank=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def total_amount(self):
+        return self.subtotal if self.tax_included else self.subtotal + self.tax_amount
+
+
+class GasAccessorySaleItem(models.Model):
+    sale = models.ForeignKey(
+        GasAccessorySale,
+        on_delete=models.CASCADE,
+        related_name="items",
+    )
+    accessory = models.ForeignKey(GasAccessory, on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField()
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sale", "accessory"],
+                name="unique_accessory_per_gas_sale",
+            ),
+        ]
+
+    @property
+    def line_total(self):
+        return self.unit_price * self.quantity
 
 
 class NewCylinderSaleAccessory(models.Model):
@@ -331,6 +495,29 @@ class NewCylinderSaleAccessory(models.Model):
             models.UniqueConstraint(
                 fields=["sale", "product"],
                 name="unique_product_per_cylinder_sale",
+            ),
+        ]
+
+    @property
+    def line_total(self):
+        return self.unit_price * self.quantity
+
+
+class GasCylinderSaleAccessory(models.Model):
+    sale = models.ForeignKey(
+        NewCylinderSale,
+        on_delete=models.CASCADE,
+        related_name="gas_accessory_items",
+    )
+    accessory = models.ForeignKey(GasAccessory, on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField()
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sale", "accessory"],
+                name="unique_gas_accessory_per_cylinder_sale",
             ),
         ]
 

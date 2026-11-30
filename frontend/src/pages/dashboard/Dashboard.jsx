@@ -548,7 +548,8 @@ export default function Dashboard() {
     const daily = todayGasReport?.daily || {};
     return Number(daily.refill_sales || 0)
       + Number(daily.exchange_sales || 0)
-      + Number(daily.new_cylinder_sales_amount || 0);
+      + Number(daily.new_cylinder_sales_amount || 0)
+      + Number(daily.standalone_accessory_sales_amount || 0);
   })();
   const electronicsTodaySales = Number(
     todayElectronicsReport?.sales?.revenue ?? 0

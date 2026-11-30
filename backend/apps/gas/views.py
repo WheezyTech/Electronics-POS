@@ -14,20 +14,24 @@ from rest_framework.views import APIView
 from .models import (
     GasBrand, GasCylinderSize, GasCylinder, GasStock, GasStockMovement,
     GasRefill, GasExchange, GasPurchase, CylinderDeposit, GasPayment,
+    GasAccessory, GasAccessoryStock, GasAccessoryStockMovement,
+    GasAccessorySale, GasAccessorySaleItem, GasCylinderSaleAccessory,
     NewCylinderSale, NewCylinderSaleAccessory,
 )
 from .serializers import (
     GasBrandSerializer, GasCylinderSizeSerializer, GasCylinderSerializer,
     GasStockSerializer, GasMovementSerializer, CylinderDepositSerializer,
     GasPaymentInputSerializer, GasRefillSerializer, GasExchangeSerializer,
-    GasPurchaseSerializer, NewCylinderSaleSerializer,
+    GasPurchaseSerializer, GasAccessorySerializer, GasAccessoryStockSerializer,
+    GasAccessoryMovementSerializer, GasAccessorySaleSerializer,
+    NewCylinderSaleSerializer,
 )
 from .permissions import (
     GasAuthorizedPermission,
     GasPurchasePermission,
     GasTransactionPermission,
 )
-from apps.inventory.models import StockMovement
+from apps.inventory.models import StockLocation, StockMovement
 from apps.inventory.services import change_stock
 from apps.products.models import Product
 from apps.configuration.models import BusinessSettings
@@ -50,6 +54,21 @@ def get_transaction_tax(amount):
 
 def reference(prefix):
     return f"{prefix}-{uuid.uuid4().hex[:12].upper()}"
+
+
+def normalized_size(value):
+    return "".join(character for character in str(value).lower() if character.isalnum())
+
+
+def accessory_fits_cylinder_size(accessory, size):
+    compatible_size = normalized_size(accessory.compatible_cylinder_size)
+    if not compatible_size or compatible_size == "universal":
+        return True
+    valid_sizes = {
+        normalized_size(size.name),
+        normalized_size(f"{size.weight_kg.normalize()}kg"),
+    }
+    return compatible_size in valid_sizes
 
 
 def validate_gas_payments(data, amount_due):
@@ -96,6 +115,8 @@ def save_gas_payments(transaction, payments, user):
         transaction_field = "gas_refill"
     elif isinstance(transaction, GasExchange):
         transaction_field = "gas_exchange"
+    elif isinstance(transaction, GasAccessorySale):
+        transaction_field = "gas_accessory_sale"
     else:
         transaction_field = "cylinder_sale"
 
@@ -158,6 +179,48 @@ def change_gas_stock(*, location, brand, size, cylinder_status, quantity_delta,
         quantity_delta=quantity_delta,
         quantity_before=before,
         quantity_after=after,
+        reference=reference_value,
+        notes=notes,
+        performed_by=performed_by,
+    )
+    return stock
+
+
+@transaction.atomic
+def change_gas_accessory_stock(
+    *,
+    location,
+    accessory,
+    quantity_delta,
+    movement_type,
+    performed_by,
+    unit_cost=Decimal("0.00"),
+    reference_value="",
+    notes="",
+):
+    stock, _ = GasAccessoryStock.objects.select_for_update().get_or_create(
+        location=location,
+        accessory=accessory,
+        defaults={"quantity": 0},
+    )
+    before = stock.quantity
+    after = before + quantity_delta
+    if after < 0:
+        raise ValidationError(
+            f"Insufficient {accessory.name} stock at {location.name}. "
+            f"Available quantity: {before}."
+        )
+    stock.quantity = after
+    stock.save(update_fields=["quantity", "updated_at"])
+    GasAccessoryStockMovement.objects.create(
+        transaction_id=uuid.uuid4(),
+        location=location,
+        accessory=accessory,
+        movement_type=movement_type,
+        quantity_delta=quantity_delta,
+        quantity_before=before,
+        quantity_after=after,
+        unit_cost=unit_cost,
         reference=reference_value,
         notes=notes,
         performed_by=performed_by,
@@ -348,6 +411,113 @@ class MovementViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = GasStockMovement.objects.select_related("location", "brand", "size", "performed_by")
     serializer_class = GasMovementSerializer
     permission_classes = [IsAuthenticated, GasAuthorizedPermission]
+
+
+class GasAccessoryViewSet(viewsets.ModelViewSet):
+    queryset = GasAccessory.objects.all()
+    serializer_class = GasAccessorySerializer
+    permission_classes = [IsAuthenticated, GasAuthorizedPermission]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        accessory_type = self.request.query_params.get("accessory_type")
+        if accessory_type:
+            queryset = queryset.filter(accessory_type=accessory_type)
+        if self.request.query_params.get("active_only") == "true":
+            queryset = queryset.filter(is_active=True)
+        return queryset
+
+
+class GasAccessoryStockViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = GasAccessoryStock.objects.select_related("location", "accessory")
+    serializer_class = GasAccessoryStockSerializer
+    permission_classes = [IsAuthenticated, GasPurchasePermission]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        location = self.request.query_params.get("location")
+        accessory = self.request.query_params.get("accessory")
+        if location:
+            queryset = queryset.filter(location_id=location)
+        if accessory:
+            queryset = queryset.filter(accessory_id=accessory)
+        return queryset
+
+    @action(detail=False, methods=["post"])
+    @transaction.atomic
+    def record(self, request):
+        data = request.data
+        try:
+            location_id = int(data["location"])
+            accessory_id = int(data["accessory"])
+            quantity_delta = int(data["quantity_delta"])
+            unit_cost = Decimal(str(data.get("unit_cost", "0.00")))
+            location = StockLocation.objects.get(pk=location_id, is_active=True)
+            accessory = GasAccessory.objects.get(pk=accessory_id)
+        except (KeyError, TypeError, ValueError, ArithmeticError, StockLocation.DoesNotExist, GasAccessory.DoesNotExist):
+            raise ValidationError(
+                "Choose a valid active location and accessory, and enter a valid quantity."
+            )
+
+        if quantity_delta == 0:
+            raise ValidationError("Stock quantity must be non-zero.")
+        if (
+            not unit_cost.is_finite()
+            or unit_cost < 0
+            or unit_cost >= Decimal("1000000000000")
+            or unit_cost.as_tuple().exponent < -2
+        ):
+            raise ValidationError(
+                "Unit cost must be non-negative and use no more than two decimal places."
+            )
+        if quantity_delta > 0:
+            movement_type = GasAccessoryStockMovement.MovementType.RECEIPT
+        else:
+            movement_type = GasAccessoryStockMovement.MovementType.ADJUSTMENT
+            user = request.user
+            if not (
+                user.is_superuser
+                or getattr(user, "role", "") in {"ADMINISTRATOR", "STORE_MANAGER"}
+            ):
+                raise PermissionDenied(
+                    "Only administrators and store managers can reduce accessory stock."
+                )
+
+        reference_value = str(data.get("reference", "")).strip()
+        if len(reference_value) > 100:
+            raise ValidationError({"reference": "Reference must be 100 characters or fewer."})
+        stock = change_gas_accessory_stock(
+            location=location,
+            accessory=accessory,
+            quantity_delta=quantity_delta,
+            movement_type=movement_type,
+            performed_by=request.user,
+            unit_cost=unit_cost,
+            reference_value=reference_value,
+            notes=str(data.get("notes", "")).strip(),
+        )
+        return Response(
+            GasAccessoryStockSerializer(stock).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class GasAccessoryMovementViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = GasAccessoryStockMovement.objects.select_related(
+        "location", "accessory", "performed_by"
+    )
+    serializer_class = GasAccessoryMovementSerializer
+    permission_classes = [IsAuthenticated, GasAuthorizedPermission]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        location = self.request.query_params.get("location")
+        accessory = self.request.query_params.get("accessory")
+        if location:
+            queryset = queryset.filter(location_id=location)
+        if accessory:
+            queryset = queryset.filter(accessory_id=accessory)
+        return queryset
 
 
 class DepositViewSet(viewsets.ModelViewSet):
@@ -632,7 +802,11 @@ class PurchaseViewSet(viewsets.ReadOnlyModelViewSet):
 class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = NewCylinderSale.objects.select_related(
         "location", "brand", "size"
-    ).prefetch_related("accessory_items__product", "payments")
+    ).prefetch_related(
+        "accessory_items__product",
+        "gas_accessory_items__accessory",
+        "payments",
+    )
     serializer_class = NewCylinderSaleSerializer
     permission_classes = [IsAuthenticated, GasTransactionPermission]
 
@@ -681,13 +855,14 @@ class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
             raise ValidationError("Cylinder status must be FULL, EMPTY or COMPLETE.")
 
         accessory_data = data.get("accessory_items", [])
-        if not isinstance(accessory_data, list):
+        gas_accessory_data = data.get("gas_accessory_items", [])
+        if not isinstance(accessory_data, list) or not isinstance(gas_accessory_data, list):
             raise ValidationError({"accessory_items": "Accessories must be a list."})
-        if status_value == "COMPLETE" and not accessory_data:
+        if status_value == "COMPLETE" and not (accessory_data or gas_accessory_data):
             raise ValidationError(
                 {"accessory_items": "Select at least one registered accessory for a complete sale."}
             )
-        if status_value != "COMPLETE" and accessory_data:
+        if status_value != "COMPLETE" and (accessory_data or gas_accessory_data):
             raise ValidationError(
                 {"accessory_items": "Registered accessories can only be included in a complete sale."}
             )
@@ -709,6 +884,23 @@ class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
             product_ids.append(product_id)
             accessories.append((product_id, accessory_quantity))
 
+        gas_accessories = []
+        gas_accessory_ids = []
+        for item in gas_accessory_data:
+            try:
+                accessory_id = int(item["accessory"])
+                accessory_quantity = int(item["quantity"])
+            except (KeyError, TypeError, ValueError):
+                raise ValidationError(
+                    {"gas_accessory_items": "Each accessory needs an item and valid quantity."}
+                )
+            if accessory_quantity < 1 or accessory_id in gas_accessory_ids:
+                raise ValidationError(
+                    {"gas_accessory_items": "Accessory quantities must be positive and each item can only be selected once."}
+                )
+            gas_accessory_ids.append(accessory_id)
+            gas_accessories.append((accessory_id, accessory_quantity))
+
         accessory_products = {
             product.pk: product
             for product in Product.objects.filter(pk__in=product_ids, is_active=True)
@@ -718,6 +910,30 @@ class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
                 {"accessory_items": "One or more selected products are unavailable."}
             )
 
+        gas_accessory_objects = {
+            accessory.pk: accessory
+            for accessory in GasAccessory.objects.filter(
+                pk__in=gas_accessory_ids,
+                is_active=True,
+            )
+        }
+        if len(gas_accessory_objects) != len(gas_accessory_ids):
+            raise ValidationError(
+                {"gas_accessory_items": "One or more selected gas accessories are unavailable."}
+            )
+        if any(
+            not accessory_fits_cylinder_size(
+                gas_accessory_objects[accessory_id],
+                size,
+            )
+            for accessory_id, _ in gas_accessories
+        ):
+            raise ValidationError({
+                "gas_accessory_items": (
+                    f"Choose accessories compatible with the {size.name} cylinder."
+                )
+            })
+
         if status_value == "COMPLETE" and not data.get("includes_gas", True):
             raise ValidationError("A complete cylinder sale must include gas.")
 
@@ -725,6 +941,12 @@ class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
             (
                 accessory_products[product_id].selling_price * accessory_quantity
                 for product_id, accessory_quantity in accessories
+            ),
+            Decimal("0.00"),
+        ) + sum(
+            (
+                gas_accessory_objects[accessory_id].selling_price * accessory_quantity
+                for accessory_id, accessory_quantity in gas_accessories
             ),
             Decimal("0.00"),
         )
@@ -784,6 +1006,25 @@ class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
             except ValueError as exc:
                 raise ValidationError(str(exc))
 
+        for accessory_id, accessory_quantity in gas_accessories:
+            accessory = gas_accessory_objects[accessory_id]
+            GasCylinderSaleAccessory.objects.create(
+                sale=sale,
+                accessory=accessory,
+                quantity=accessory_quantity,
+                unit_price=accessory.selling_price,
+            )
+            change_gas_accessory_stock(
+                location=location,
+                accessory=accessory,
+                quantity_delta=-accessory_quantity,
+                movement_type=GasAccessoryStockMovement.MovementType.SALE,
+                performed_by=request.user,
+                unit_cost=accessory.cost_price,
+                reference_value=tx_reference,
+                notes="Included in complete cylinder sale.",
+            )
+
         cylinder_status = "FULL" if status_value == "COMPLETE" else status_value
         movement_type = (
             GasStockMovement.MovementType.EMPTY_CYLINDER_SALE
@@ -806,6 +1047,147 @@ class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(NewCylinderSaleSerializer(sale).data, status=status.HTTP_201_CREATED)
 
 
+class GasAccessorySaleViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = GasAccessorySale.objects.select_related(
+        "location", "recorded_by"
+    ).prefetch_related("items__accessory", "payments")
+    serializer_class = GasAccessorySaleSerializer
+    permission_classes = [IsAuthenticated, GasTransactionPermission]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if not (
+            user.is_superuser
+            or getattr(user, "role", "") in {
+                "ADMINISTRATOR",
+                "STORE_MANAGER",
+                "SUPERVISOR",
+            }
+        ):
+            queryset = queryset.filter(recorded_by=user)
+        location = self.request.query_params.get("location")
+        if location:
+            queryset = queryset.filter(location_id=location)
+        date_from = self.request.query_params.get("date_from")
+        date_to = self.request.query_params.get("date_to")
+        if date_from:
+            queryset = queryset.filter(created_at__date__gte=date_from)
+        if date_to:
+            queryset = queryset.filter(created_at__date__lte=date_to)
+        return queryset
+
+    @action(detail=False, methods=["post"])
+    @transaction.atomic
+    def create_sale(self, request):
+        data = request.data
+        try:
+            location = StockLocation.objects.get(
+                pk=data["location"],
+                is_active=True,
+            )
+        except (KeyError, TypeError, ValueError, StockLocation.DoesNotExist):
+            raise ValidationError("Choose a valid active stock location.")
+        customer_name = str(data.get("customer_name", "")).strip()
+        customer_phone = str(data.get("customer_phone", "")).strip()
+        if len(customer_name) > 150 or len(customer_phone) > 30:
+            raise ValidationError(
+                "Customer name must be 150 characters or less and phone 30 characters or less."
+            )
+
+        item_data = data.get("items", [])
+        if not isinstance(item_data, list) or not item_data:
+            raise ValidationError({"items": "Add at least one gas accessory."})
+
+        quantities = {}
+        for item in item_data:
+            try:
+                accessory_id = int(item["accessory"])
+                quantity = int(item["quantity"])
+            except (KeyError, TypeError, ValueError):
+                raise ValidationError(
+                    {"items": "Each accessory needs an item and valid quantity."}
+                )
+            if quantity < 1 or accessory_id in quantities:
+                raise ValidationError(
+                    {"items": "Quantities must be positive and each accessory can only be listed once."}
+                )
+            quantities[accessory_id] = quantity
+
+        accessories = {
+            accessory.pk: accessory
+            for accessory in GasAccessory.objects.select_for_update().filter(
+                pk__in=quantities,
+                is_active=True,
+            )
+        }
+        if len(accessories) != len(quantities):
+            raise ValidationError({"items": "One or more accessories are unavailable."})
+
+        for accessory_id, quantity in quantities.items():
+            available = GasAccessoryStock.objects.select_for_update().filter(
+                location=location,
+                accessory_id=accessory_id,
+            ).first()
+            available_quantity = available.quantity if available else 0
+            if quantity > available_quantity:
+                accessory = accessories[accessory_id]
+                raise ValidationError({
+                    "items": (
+                        f"Insufficient {accessory.name} stock at {location.name}. "
+                        f"Available quantity: {available_quantity}."
+                    )
+                })
+
+        subtotal = sum(
+            (
+                accessories[accessory_id].selling_price * quantity
+                for accessory_id, quantity in quantities.items()
+            ),
+            Decimal("0.00"),
+        )
+        tax_rate, tax_amount, tax_included = get_transaction_tax(subtotal)
+        amount_due = subtotal if tax_included else subtotal + tax_amount
+        payments = validate_gas_payments(data, amount_due)
+        payment_method, transaction_reference = legacy_payment_fields(data, payments)
+        sale = GasAccessorySale.objects.create(
+            reference=reference("GAS"),
+            location=location,
+            customer_name=customer_name,
+            customer_phone=customer_phone,
+            subtotal=subtotal,
+            tax_rate=tax_rate,
+            tax_amount=tax_amount,
+            tax_included=tax_included,
+            payment_method=payment_method,
+            transaction_reference=transaction_reference,
+            recorded_by=request.user,
+        )
+        save_gas_payments(sale, payments, request.user)
+        for accessory_id, quantity in quantities.items():
+            accessory = accessories[accessory_id]
+            GasAccessorySaleItem.objects.create(
+                sale=sale,
+                accessory=accessory,
+                quantity=quantity,
+                unit_price=accessory.selling_price,
+            )
+            change_gas_accessory_stock(
+                location=location,
+                accessory=accessory,
+                quantity_delta=-quantity,
+                movement_type=GasAccessoryStockMovement.MovementType.SALE,
+                performed_by=request.user,
+                unit_cost=accessory.cost_price,
+                reference_value=sale.reference,
+                notes="Standalone gas accessory sale.",
+            )
+        return Response(
+            GasAccessorySaleSerializer(sale).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class GasReportAPIView(APIView):
     permission_classes = [IsAuthenticated, GasAuthorizedPermission]
 
@@ -824,6 +1206,9 @@ class GasReportAPIView(APIView):
         exchanges = apply_date(GasExchange.objects.all())
         purchases = apply_date(GasPurchase.objects.all())
         sales = apply_date(NewCylinderSale.objects.all())
+        standalone_accessory_sales = list(
+            apply_date(GasAccessorySale.objects.all())
+        )
         stocks = GasStock.objects.select_related("location", "brand", "size")
         low_stock_alerts = [
             {
@@ -863,10 +1248,10 @@ class GasReportAPIView(APIView):
         cylinder_sales = sales.aggregate(
             total=Sum(F("selling_price") * F("quantity"))
         )["total"] or Decimal("0.00")
-        accessory_sales = sales.aggregate(
+        complete_accessory_sales = sales.aggregate(
             total=Sum("accessories_total")
         )["total"] or Decimal("0.00")
-        cylinder_sales_total = cylinder_sales + accessory_sales
+        cylinder_sales_total = cylinder_sales + complete_accessory_sales
         purchase_cost = purchases.aggregate(total=Sum("purchase_price"))["total"] or Decimal("0.00")
 
         return Response({
@@ -877,7 +1262,12 @@ class GasReportAPIView(APIView):
                 "exchange_sales": exchange_sales,
                 "new_cylinder_sales": sales.count(),
                 "new_cylinder_sales_amount": cylinder_sales_total,
-                "complete_accessory_sales": accessory_sales,
+                "complete_accessory_sales": complete_accessory_sales,
+                "standalone_accessory_sales": len(standalone_accessory_sales),
+                "standalone_accessory_sales_amount": sum(
+                    (sale.subtotal for sale in standalone_accessory_sales),
+                    Decimal("0.00"),
+                ),
                 "purchases": purchases.count(),
                 "purchase_cost": purchase_cost,
                 "gas_profit": refill_sales + exchange_sales + cylinder_sales - purchase_cost,

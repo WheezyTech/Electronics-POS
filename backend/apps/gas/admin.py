@@ -9,6 +9,12 @@ from .models import (
     GasPayment,
     GasPurchase,
     GasRefill,
+    GasAccessory,
+    GasAccessorySale,
+    GasAccessorySaleItem,
+    GasAccessoryStock,
+    GasAccessoryStockMovement,
+    GasCylinderSaleAccessory,
     GasStock,
     GasStockMovement,
     NewCylinderSale,
@@ -114,6 +120,65 @@ class GasStockMovementAdmin(GasAdmin):
     date_hierarchy = "created_at"
 
 
+@admin.register(GasAccessory)
+class GasAccessoryAdmin(GasAdmin):
+    list_display = (
+        "name",
+        "sku",
+        "accessory_type",
+        "compatible_cylinder_size",
+        "selling_price",
+        "is_active",
+    )
+    list_filter = ("accessory_type", "is_active")
+    search_fields = ("name", "sku", "compatible_cylinder_size")
+
+
+@admin.register(GasAccessoryStock)
+class GasAccessoryStockAdmin(GasAdmin):
+    list_display = ("location", "accessory", "quantity", "updated_at")
+    list_filter = ("location", "accessory__accessory_type")
+    search_fields = ("accessory__name", "accessory__sku", "location__name")
+
+
+@admin.register(GasAccessoryStockMovement)
+class GasAccessoryStockMovementAdmin(GasAdmin):
+    list_display = (
+        "created_at",
+        "movement_type",
+        "location",
+        "accessory",
+        "quantity_delta",
+        "reference",
+        "performed_by",
+    )
+    list_filter = ("movement_type", "location", "created_at")
+    search_fields = ("reference", "accessory__name", "accessory__sku")
+    date_hierarchy = "created_at"
+
+
+class GasAccessorySaleItemInline(admin.TabularInline):
+    model = GasAccessorySaleItem
+    extra = 0
+
+
+@admin.register(GasAccessorySale)
+class GasAccessorySaleAdmin(GasAdmin):
+    list_display = (
+        "reference",
+        "created_at",
+        "location",
+        "customer_name",
+        "subtotal",
+        "payment_method",
+        "recorded_by",
+    )
+    list_filter = ("location", "payment_method", "created_at")
+    search_fields = ("reference", "customer_name", "customer_phone")
+    date_hierarchy = "created_at"
+    inlines = [GasAccessorySaleItemInline]
+
+
 @admin.register(GasPayment)
 class GasPaymentAdmin(GasAdmin):
     list_display = (
@@ -123,6 +188,7 @@ class GasPaymentAdmin(GasAdmin):
         "gas_refill",
         "gas_exchange",
         "cylinder_sale",
+        "gas_accessory_sale",
         "transaction_reference",
         "received_by",
         "created_at",
@@ -133,6 +199,7 @@ class GasPaymentAdmin(GasAdmin):
         "gas_refill__reference",
         "gas_exchange__reference",
         "cylinder_sale__reference",
+        "gas_accessory_sale__reference",
         "received_by__username",
     )
     date_hierarchy = "created_at"
@@ -247,3 +314,9 @@ class NewCylinderSaleAdmin(GasAdmin):
 class NewCylinderSaleAccessoryAdmin(GasAdmin):
     list_display = ("sale", "product", "quantity", "unit_price", "line_total")
     search_fields = ("sale__reference", "product__name")
+
+
+@admin.register(GasCylinderSaleAccessory)
+class GasCylinderSaleAccessoryAdmin(GasAdmin):
+    list_display = ("sale", "accessory", "quantity", "unit_price", "line_total")
+    search_fields = ("sale__reference", "accessory__name", "accessory__sku")

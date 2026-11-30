@@ -5,6 +5,8 @@ from rest_framework import serializers
 from .models import (
     GasBrand, GasCylinderSize, GasCylinder, GasStock, GasStockMovement,
     GasRefill, GasExchange, GasPurchase, CylinderDeposit, GasPayment,
+    GasAccessory, GasAccessoryStock, GasAccessoryStockMovement,
+    GasAccessorySale, GasAccessorySaleItem, GasCylinderSaleAccessory,
     NewCylinderSale, NewCylinderSaleAccessory,
 )
 
@@ -92,6 +94,46 @@ class GasMovementSerializer(serializers.ModelSerializer):
         fields = "__all__"
 
 
+class GasAccessorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = GasAccessory
+        fields = "__all__"
+
+
+class GasAccessoryStockSerializer(serializers.ModelSerializer):
+    accessory_name = serializers.CharField(source="accessory.name", read_only=True)
+    accessory_sku = serializers.CharField(source="accessory.sku", read_only=True)
+    accessory_type = serializers.CharField(source="accessory.accessory_type", read_only=True)
+    compatible_cylinder_size = serializers.CharField(
+        source="accessory.compatible_cylinder_size",
+        read_only=True,
+    )
+    selling_price = serializers.DecimalField(
+        source="accessory.selling_price",
+        max_digits=14,
+        decimal_places=2,
+        read_only=True,
+    )
+    location_name = serializers.CharField(source="location.name", read_only=True)
+
+    class Meta:
+        model = GasAccessoryStock
+        fields = "__all__"
+
+
+class GasAccessoryMovementSerializer(serializers.ModelSerializer):
+    accessory_name = serializers.CharField(source="accessory.name", read_only=True)
+    location_name = serializers.CharField(source="location.name", read_only=True)
+    performed_by_name = serializers.CharField(
+        source="performed_by.username",
+        read_only=True,
+    )
+
+    class Meta:
+        model = GasAccessoryStockMovement
+        fields = "__all__"
+
+
 class CylinderDepositSerializer(serializers.ModelSerializer):
     brand_name = serializers.CharField(source="brand.name", read_only=True)
     size_name = serializers.CharField(source="size.name", read_only=True)
@@ -155,6 +197,31 @@ class NewCylinderSaleAccessorySerializer(serializers.ModelSerializer):
         ]
 
 
+class GasCylinderSaleAccessorySerializer(serializers.ModelSerializer):
+    accessory_name = serializers.CharField(source="accessory.name", read_only=True)
+    compatible_cylinder_size = serializers.CharField(
+        source="accessory.compatible_cylinder_size",
+        read_only=True,
+    )
+    line_total = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        read_only=True,
+    )
+
+    class Meta:
+        model = GasCylinderSaleAccessory
+        fields = [
+            "id",
+            "accessory",
+            "accessory_name",
+            "compatible_cylinder_size",
+            "quantity",
+            "unit_price",
+            "line_total",
+        ]
+
+
 class NewCylinderSaleSerializer(serializers.ModelSerializer):
     payments = GasPaymentSerializer(many=True, read_only=True)
     brand_name = serializers.CharField(source="brand.name", read_only=True)
@@ -162,6 +229,7 @@ class NewCylinderSaleSerializer(serializers.ModelSerializer):
     location_name = serializers.CharField(source="location.name", read_only=True)
     recorded_by_name = serializers.CharField(source="recorded_by.username", read_only=True)
     accessory_items = NewCylinderSaleAccessorySerializer(many=True, read_only=True)
+    gas_accessory_items = GasCylinderSaleAccessorySerializer(many=True, read_only=True)
     total_amount = serializers.DecimalField(
         max_digits=14, decimal_places=2, read_only=True
     )
@@ -170,3 +238,41 @@ class NewCylinderSaleSerializer(serializers.ModelSerializer):
         model = NewCylinderSale
         fields = "__all__"
         read_only_fields = ["reference", "recorded_by", "created_at"]
+
+
+class GasAccessorySaleItemSerializer(serializers.ModelSerializer):
+    accessory_name = serializers.CharField(source="accessory.name", read_only=True)
+    sku = serializers.CharField(source="accessory.sku", read_only=True)
+    line_total = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        read_only=True,
+    )
+
+    class Meta:
+        model = GasAccessorySaleItem
+        fields = [
+            "id",
+            "accessory",
+            "accessory_name",
+            "sku",
+            "quantity",
+            "unit_price",
+            "line_total",
+        ]
+
+
+class GasAccessorySaleSerializer(serializers.ModelSerializer):
+    payments = GasPaymentSerializer(many=True, read_only=True)
+    location_name = serializers.CharField(source="location.name", read_only=True)
+    recorded_by_name = serializers.CharField(source="recorded_by.username", read_only=True)
+    items = GasAccessorySaleItemSerializer(many=True, read_only=True)
+    total_amount = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        read_only=True,
+    )
+
+    class Meta:
+        model = GasAccessorySale
+        fields = "__all__"

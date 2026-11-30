@@ -27,6 +27,32 @@ function getProduct(data) {
   return data?.product || data?.data?.product || data?.data || data;
 }
 
+function getErrorMessage(error) {
+  const data = error.response?.data;
+  const directMessage = data?.detail || data?.error || data?.message;
+  const format = (value) => {
+    if (typeof value === "string") return value;
+    if (Array.isArray(value)) return value.map(format).filter(Boolean).join(" ");
+    if (value && typeof value === "object") {
+      return Object.entries(value)
+        .map(([key, detail]) => {
+          const message = format(detail);
+          return message ? `${key}: ${message}` : "";
+        })
+        .filter(Boolean)
+        .join(" ");
+    }
+    return "";
+  };
+
+  return (
+    format(directMessage) ||
+    format(data) ||
+    error.message ||
+    "Checkout failed. Please try again."
+  );
+}
+
 function filterCachedProducts(products, filters) {
   return products.filter((product) => {
     const contains = (field, value) =>
@@ -75,6 +101,9 @@ export default function POS() {
           ...item,
           price: Number(item.price || 0),
           listPrice: Number(item.listPrice ?? item.price ?? 0),
+          minimumSellingPrice: Number(
+            item.minimumSellingPrice ?? item.minimum_selling_price ?? 0
+          ),
           quantity: Number(item.quantity || 0),
         }))
       : []
@@ -271,6 +300,7 @@ export default function POS() {
           sku: item.sku,
           price: Number(item.unit_price || 0),
           listPrice: Number(item.unit_price || 0),
+          minimumSellingPrice: Number(item.minimum_selling_price || 0),
           discountAmount: Number(item.discount_amount || 0),
           quantity: Number(item.quantity || 0),
         })));
@@ -424,6 +454,7 @@ export default function POS() {
           sku: product.sku,
           price: Number(product.selling_price || 0),
           listPrice: Number(product.selling_price || 0),
+          minimumSellingPrice: Number(product.minimum_selling_price || 0),
           quantity: 1
         }
       ];
@@ -833,6 +864,18 @@ export default function POS() {
       return;
     }
 
+    const belowMinimum = cart.find(
+      (item) => Number(item.price) < Number(item.minimumSellingPrice || 0)
+    );
+    if (belowMinimum) {
+      setError(
+        `${belowMinimum.name}: agreed unit price must be at least KSh ${Number(
+          belowMinimum.minimumSellingPrice
+        ).toFixed(2)}.`
+      );
+      return;
+    }
+
     if (paymentMethod === "MPESA" && !splitMode && !customerPhone.trim()) {
       setError("Enter the customer's M-Pesa phone number.");
       return;
@@ -998,13 +1041,7 @@ export default function POS() {
           );
         }
       } else {
-        setError(
-          err.response?.data?.detail ||
-          err.response?.data?.error ||
-          err.response?.data?.message ||
-          err.message ||
-          "Checkout failed. Please check the sale and try again."
-        );
+        setError(getErrorMessage(err));
       }
     } finally {
       setLoading(false);
@@ -1264,7 +1301,7 @@ export default function POS() {
                   <input
                     type="number"
                     inputMode="decimal"
-                    min="0.01"
+                    min={item.minimumSellingPrice || "0.01"}
                     step="0.01"
                     value={item.price}
                     onChange={(event) =>
@@ -1279,6 +1316,11 @@ export default function POS() {
                     disabled={loading || isLoadingDraft}
                     className="mt-1 w-full rounded-lg border border-slate-300 p-2"
                   />
+                  {item.minimumSellingPrice > 0 && (
+                    <span className="mt-1 block text-xs text-slate-500">
+                      Minimum allowed: KSh {item.minimumSellingPrice.toFixed(2)}
+                    </span>
+                  )}
                 </label>
 
                 <div className="mt-2 flex items-center justify-between">

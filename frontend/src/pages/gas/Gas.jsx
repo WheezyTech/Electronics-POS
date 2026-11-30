@@ -3,6 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import ReceiptPreview from "../../components/ReceiptPreview";
+import GasAccessoriesPanel from "./GasAccessoriesPanel";
+import { getGasAmountDue } from "./gasPricing";
 import {
   ArrowLeftRight,
   Boxes,
@@ -50,18 +52,6 @@ const PaymentMethodBadges = ({ transaction }) => {
         : <span className="text-xs text-slate-400">—</span>}
     </div>
   );
-};
-const getAmountDue = (subtotal, settings) => {
-  const amount = Number(subtotal || 0);
-  if (!settings?.tax_enabled || settings.prices_include_tax) return amount;
-  const scaledTaxCents = amount * Number(settings.tax_rate || 0);
-  const lowerTaxCents = Math.floor(scaledTaxCents);
-  const fraction = scaledTaxCents - lowerTaxCents;
-  const taxCents = Math.abs(fraction - 0.5) < 1e-8
-    ? lowerTaxCents + (lowerTaxCents % 2)
-    : Math.round(scaledTaxCents);
-  const tax = taxCents / 100;
-  return Number((amount + tax).toFixed(2));
 };
 const buildSplitPayments = (enabled, payments, total) => {
   if (!enabled) return { payments: undefined };
@@ -121,6 +111,14 @@ const buildGasReceipt = (transaction, label) => {
     unit_price: item.unit_price,
     line_total: item.line_total,
   }));
+  const gasAccessoryItems = (transaction.gas_accessory_items || []).map((item) => ({
+    id: item.id,
+    product_name: `${item.accessory_name}${item.compatible_cylinder_size ? ` · ${item.compatible_cylinder_size}` : ""}`,
+    quantity: item.quantity,
+    unit_price: item.unit_price,
+    line_total: item.line_total,
+  }));
+  const allAccessoryItems = [...accessoryItems, ...gasAccessoryItems];
 
   return {
     reference: transaction.reference,
@@ -138,7 +136,7 @@ const buildGasReceipt = (transaction, label) => {
       ? total
       : String(Number(total) + Number(transaction.tax_amount || 0)),
     sync_status: "SYNCHRONIZED",
-    items: accessoryItems.length ? [cylinderItem, ...accessoryItems] : [cylinderItem],
+    items: allAccessoryItems.length ? [cylinderItem, ...allAccessoryItems] : [cylinderItem],
     payments: transaction.payments?.length ? transaction.payments.map((payment) => ({
       id: payment.id,
       payment_method: payment.payment_method,
@@ -162,7 +160,7 @@ export default function Gas() {
   const canManageGas = user?.is_superuser || ["ADMINISTRATOR", "STORE_MANAGER"].includes(user?.role);
   const canReceiveGas = canManageGas || ["SUPERVISOR", "GAS_LPG_CASHIER", "CASHIER"].includes(user?.role);
   const [tab, setTab] = useState(() =>
-    ["overview", "refill", "exchange", "sale", "purchase", "sales", "stock", "setup"].includes(requestedTab)
+    ["overview", "refill", "exchange", "sale", "purchase", "sales", "stock", "setup", "accessories"].includes(requestedTab)
       ? requestedTab
       : "overview"
   );
@@ -170,7 +168,10 @@ export default function Gas() {
   const [sizes, setSizes] = useState([]);
   const [locations, setLocations] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
-  const [products, setProducts] = useState([]);
+  const [gasAccessories, setGasAccessories] = useState([]);
+  const [gasAccessoryStock, setGasAccessoryStock] = useState([]);
+  const [gasAccessoryMovements, setGasAccessoryMovements] = useState([]);
+  const [gasAccessorySales, setGasAccessorySales] = useState([]);
   const [stock, setStock] = useState([]);
   const [movements, setMovements] = useState([]);
   const [report, setReport] = useState(null);
@@ -205,20 +206,26 @@ export default function Gas() {
   const [exchangePayments, setExchangePayments] = useState([createPaymentRow()]);
   const [saleSplitMode, setSaleSplitMode] = useState(false);
   const [salePayments, setSalePayments] = useState([createPaymentRow()]);
-  const [saleAccessories, setSaleAccessories] = useState([{ product: "", quantity: "1" }]);
+  const [saleAccessories, setSaleAccessories] = useState([{ accessory: "", quantity: "1" }]);
   const [purchase, setPurchase] = useState({ location: "", supplier: "", brand: "", size: "", full_cylinders_received: "0", empty_cylinders_returned: "0", purchase_price: "", delivery_date: "", invoice_reference: "", compliance_reference: "" });
 
-  const gasAccessoryProducts = products.filter((product) => {
-    const searchable = [
-      product.category_name,
-      product.product_type_name,
-      product.name,
-    ].filter(Boolean).join(" ").toLowerCase();
-    return product.is_active && /gas|lpg|burner|regulat|grill|cook|pipe|clip|connector/.test(searchable);
-  });
+  const gasAccessoryProducts = gasAccessories.filter((accessory) => accessory.is_active);
+  const selectedCylinderSize = sizes.find(
+    (item) => String(item.id) === String(sale.size)
+  );
+  const normalizedSize = (value) =>
+    String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const accessoryFitsSize = (accessory) => {
+    const compatible = normalizedSize(accessory.compatible_cylinder_size);
+    if (!compatible || compatible === "universal") return true;
+    return [
+      normalizedSize(selectedCylinderSize?.name),
+      normalizedSize(`${Number(selectedCylinderSize?.weight_kg || 0)}kg`),
+    ].includes(compatible);
+  };
   const accessoryTotal = saleAccessories.reduce((total, item) => {
-    const product = products.find((candidate) => String(candidate.id) === String(item.product));
-    return total + Number(product?.selling_price || 0) * Number(item.quantity || 0);
+    const accessory = gasAccessories.find((candidate) => String(candidate.id) === String(item.accessory));
+    return total + Number(accessory?.selling_price || 0) * Number(item.quantity || 0);
   }, 0);
   const completeSaleTotal =
     Number(sale.selling_price || 0) * Number(sale.quantity || 0) + accessoryTotal;
@@ -235,6 +242,11 @@ export default function Gas() {
     })),
     ...gasSales.map((item) => ({
       amount: item.total_amount,
+      tax: item.tax_amount,
+      included: item.tax_included,
+    })),
+    ...gasAccessorySales.map((item) => ({
+      amount: item.subtotal,
       tax: item.tax_amount,
       included: item.tax_included,
     })),
@@ -257,6 +269,10 @@ export default function Gas() {
     ...gasSales.map((item) => ({
       ...item,
       sales_amount: item.total_amount,
+    })),
+    ...gasAccessorySales.map((item) => ({
+      ...item,
+      sales_amount: item.subtotal,
     })),
   ];
   gasTransactions.forEach((transaction) => {
@@ -292,15 +308,15 @@ export default function Gas() {
         + Number(payment.amount || 0);
     });
   });
-  const refillAmountDue = getAmountDue(
+  const refillAmountDue = getGasAmountDue(
     Number(refill.refill_price || 0) * Number(refill.quantity || 0),
     businessSettings
   );
-  const exchangeAmountDue = getAmountDue(
+  const exchangeAmountDue = getGasAmountDue(
     Number(exchange.refill_payment || 0),
     businessSettings
   );
-  const saleAmountDue = getAmountDue(
+  const saleAmountDue = getGasAmountDue(
     Number(sale.selling_price || 0) * Number(sale.quantity || 0) +
       (sale.status === "COMPLETE" ? accessoryTotal : 0),
     businessSettings
@@ -319,22 +335,50 @@ export default function Gas() {
       if (stockFilter.location) stockParams.location = stockFilter.location;
       if (stockFilter.brand) stockParams.brand = stockFilter.brand;
       if (stockFilter.size) stockParams.size = stockFilter.size;
-      const [brandsR, sizesR, locationsR, suppliersR, productsR, stockR, reportR, movementsR, refillsR, exchangesR, salesR, settingsR] = await Promise.all([
+      const [
+        brandsR,
+        sizesR,
+        locationsR,
+        suppliersR,
+        stockR,
+        reportR,
+        movementsR,
+        refillsR,
+        exchangesR,
+        salesR,
+        settingsR,
+        gasAccessoriesR,
+        gasAccessoryStockR,
+        gasAccessoryMovementsR,
+        gasAccessorySalesR,
+      ] = await Promise.all([
         api.get("/gas/brands/"), api.get("/gas/sizes/"), api.get("/inventory/locations/"),
-        api.get("/purchases/suppliers/"), api.get("/products/products/"),
+        api.get("/purchases/suppliers/"),
         api.get("/gas/stock/", { params: stockParams }), api.get("/gas/reports/"),
         api.get("/gas/movements/", { params: { ordering: "-created_at" } }),
         api.get("/gas/refills/", { params: salesParams }),
         api.get("/gas/exchanges/", { params: salesParams }),
         api.get("/gas/sales/", { params: salesParams }),
         api.get("/configuration/settings/"),
+        api.get("/gas/accessories/"),
+        api.get("/gas/accessory-stock/"),
+        api.get("/gas/accessory-movements/"),
+        api.get("/gas/accessory-sales/", { params: {
+          location: salesFilter.location || undefined,
+          date_from: salesFilter.dateFrom || undefined,
+          date_to: salesFilter.dateTo || undefined,
+        } }),
       ]);
       setBrands(list(brandsR.data)); setSizes(list(sizesR.data)); setLocations(list(locationsR.data));
-      setSuppliers(list(suppliersR.data)); setProducts(list(productsR.data));
+      setSuppliers(list(suppliersR.data));
       setStock(list(stockR.data)); setReport(reportR.data);
       setBusinessSettings(settingsR.data);
       setMovements(list(movementsR.data));
       setRefills(list(refillsR.data)); setExchanges(list(exchangesR.data)); setGasSales(list(salesR.data));
+      setGasAccessories(list(gasAccessoriesR.data));
+      setGasAccessoryStock(list(gasAccessoryStockR.data));
+      setGasAccessoryMovements(list(gasAccessoryMovementsR.data));
+      setGasAccessorySales(list(gasAccessorySalesR.data));
     } catch {
       setError("Unable to load gas data.");
     }
@@ -405,6 +449,7 @@ export default function Gas() {
     { id: "refill", label: "Gas refill", hint: "Refill a cylinder", icon: RefreshCw },
     { id: "exchange", label: "Empty exchange", hint: "Swap cylinders", icon: ArrowLeftRight },
     { id: "sale", label: "New cylinder sale", hint: "Sell a cylinder", icon: ShoppingCart },
+    { id: "accessories", label: "Accessories", hint: "Gas-only stock & sales", icon: Boxes },
     { id: "purchase", label: "Gas purchase", hint: "Receive stock", icon: Truck },
     { id: "sales", label: "Sales history", hint: "Review transactions", icon: History },
     { id: "stock", label: "Record stock", hint: "Adjust quantities", icon: Boxes },
@@ -412,7 +457,9 @@ export default function Gas() {
   ].filter(({ id }) =>
     id === "purchase"
       ? canReceiveGas
-      : canManageGas || !["stock", "setup"].includes(id)
+      : id === "accessories"
+        ? canManageGas || canReceiveGas
+        : canManageGas || !["stock", "setup"].includes(id)
   );
 
   return (
@@ -476,6 +523,20 @@ export default function Gas() {
           );
         })}
       </nav>
+
+      {tab === "accessories" && (
+        <GasAccessoriesPanel
+          accessories={gasAccessories}
+          stock={gasAccessoryStock}
+          movements={gasAccessoryMovements}
+          sales={gasAccessorySales}
+          locations={locations}
+          businessSettings={businessSettings}
+          canManage={canManageGas}
+          canReceive={canReceiveGas}
+          onRefresh={load}
+        />
+      )}
 
       {tab === "overview" && (
         <div className="space-y-6">
@@ -694,16 +755,20 @@ export default function Gas() {
               accessories: sale.status === "COMPLETE"
                 ? []
                 : sale.accessories.split(",").map((item) => item.trim()).filter(Boolean),
-              accessory_items: sale.status === "COMPLETE"
+              accessory_items: [],
+              gas_accessory_items: sale.status === "COMPLETE"
                 ? saleAccessories.map((item) => ({
-                    product: Number(item.product),
+                    accessory: Number(item.accessory),
                     quantity: Number(item.quantity),
                   }))
                 : [],
             }, "Cylinder sale recorded.");
             if (recorded) setReceiptSale(buildGasReceipt(recorded, `${recorded.status || "CYLINDER"} CYLINDER SALE`));
           }} className="grid gap-3 md:grid-cols-3">
-            <Select value={sale.location} onChange={(v) => setSale({...sale, location: v})} label="Location" options={locations.map(x => [x.id, x.name])}/>
+            <Select value={sale.location} onChange={(v) => {
+              setSale({...sale, location: v});
+              setSaleAccessories([{ accessory: "", quantity: "1" }]);
+            }} label="Location" options={locations.map(x => [x.id, x.name])}/>
             <Select value={sale.brand} onChange={(v) => setSale({...sale, brand: v})} label="Cylinder brand" options={brands.map(x => [x.id, x.name])}/>
             <Select value={sale.size} onChange={(v) => setSale({...sale, size: v})} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
             <Select
@@ -746,43 +811,57 @@ export default function Gas() {
                 <div>
                   <h3 className="font-medium text-slate-800">Choose registered accessories</h3>
                   <p className="text-sm text-slate-500">
-                    Select burners, regulators, grills, or other gas products. Their registered selling prices are included in the total and their stock will be reduced.
+                    Select burners, regulators, hoses, or other gas accessories. Their gas-only selling prices are included in the total and their gas accessory stock will be reduced.
                   </p>
                 </div>
                 {!gasAccessoryProducts.length && (
                   <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-                    No active gas accessories were found. Register them under a Gas/LPG category or type first.
+                    No active gas accessories are registered yet. Add them in the Accessories section.
                   </p>
                 )}
                 {saleAccessories.map((item, index) => {
                   const usedProductIds = saleAccessories
                     .filter((_, itemIndex) => itemIndex !== index)
-                    .map((otherItem) => String(otherItem.product));
+                    .map((otherItem) => String(otherItem.accessory));
+                  const availableAtLocation = gasAccessoryStock
+                    .filter((row) =>
+                      String(row.location) === String(sale.location) &&
+                      Number(row.quantity) > 0
+                    )
+                    .map((row) => String(row.accessory));
                   return (
                     <div key={index} className="grid items-end gap-2 sm:grid-cols-[1fr_150px_auto]">
                       <label className="text-sm text-slate-600">
-                        Accessory product
+                        Gas accessory
                         <select
                           required
-                          value={item.product}
+                          value={item.accessory}
                           onChange={(event) => setSaleAccessories((current) =>
                             current.map((entry, itemIndex) => itemIndex === index
-                              ? { ...entry, product: event.target.value }
+                              ? { ...entry, accessory: event.target.value }
                               : entry)
                           )}
                           className="mt-1 w-full rounded-lg border p-2.5"
                         >
-                          <option value="">Select registered product</option>
+                          <option value="">Select in-stock gas accessory</option>
                           {gasAccessoryProducts
+                            .filter(accessoryFitsSize)
+                            .filter((accessory) => availableAtLocation.includes(String(accessory.id)))
                             .filter((product) =>
                               !usedProductIds.includes(String(product.id)) ||
-                              String(product.id) === String(item.product)
+                              String(product.id) === String(item.accessory)
                             )
-                            .map((product) => (
-                              <option key={product.id} value={product.id}>
-                                {product.name} ({product.sku}) · {money(product.selling_price)}
+                            .map((accessory) => {
+                              const available = gasAccessoryStock.find((row) =>
+                                String(row.accessory) === String(accessory.id) &&
+                                String(row.location) === String(sale.location)
+                              )?.quantity || 0;
+                              return (
+                              <option key={accessory.id} value={accessory.id}>
+                                {accessory.name}{accessory.compatible_cylinder_size ? ` · ${accessory.compatible_cylinder_size}` : ""} · {available} in stock · {money(accessory.selling_price)}
                               </option>
-                            ))}
+                              );
+                            })}
                         </select>
                       </label>
                       <Input
@@ -814,7 +893,7 @@ export default function Gas() {
                 })}
                 <button
                   type="button"
-                  onClick={() => setSaleAccessories((current) => [...current, { product: "", quantity: "1" }])}
+                  onClick={() => setSaleAccessories((current) => [...current, { accessory: "", quantity: "1" }])}
                   className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm text-blue-700 hover:bg-blue-50"
                 >
                   <Plus size={16}/> Add another accessory
@@ -907,7 +986,7 @@ export default function Gas() {
             <button type="button" onClick={load} className="mt-3 inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><Search size={14}/> Apply sales filters</button>
           </Card>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric title="Transactions shown" value={refills.length + exchanges.length + gasSales.length} icon={History}/>
+            <Metric title="Transactions shown" value={refills.length + exchanges.length + gasSales.length + gasAccessorySales.length} icon={History}/>
             <Metric title="Refills" value={refills.length} icon={RefreshCw}/>
             <Metric title="Exchanges" value={exchanges.length} icon={ArrowLeftRight}/>
             <Metric title="Total sales value" value={money(gasSalesTotal)} icon={ShoppingCart}/>
@@ -1103,11 +1182,19 @@ export default function Gas() {
                 </>
               )}
             </div>
-            {selectedGasSale.type === "CYLINDER SALE" && selectedGasSale.data.accessory_items?.length > 0 && (
+            {selectedGasSale.type === "CYLINDER SALE" && (
+              (selectedGasSale.data.accessory_items?.length > 0 ||
+                selectedGasSale.data.gas_accessory_items?.length > 0) && (
               <div className="px-5 pb-5">
                 <h3 className="mb-2 font-semibold text-slate-800">Accessories</h3>
                 <Table headers={["Product", "Quantity", "Unit price", "Line total"]}>
-                  {selectedGasSale.data.accessory_items.map((item) => (
+                  {[
+                    ...(selectedGasSale.data.accessory_items || []),
+                    ...(selectedGasSale.data.gas_accessory_items || []).map((item) => ({
+                      ...item,
+                      product_name: `${item.accessory_name}${item.compatible_cylinder_size ? ` · ${item.compatible_cylinder_size}` : ""}`,
+                    })),
+                  ].map((item) => (
                     <tr key={item.id} className="border-t">
                       <td>{item.product_name}</td>
                       <td>{item.quantity}</td>
@@ -1117,6 +1204,7 @@ export default function Gas() {
                   ))}
                 </Table>
               </div>
+              )
             )}
             <div className="flex justify-end gap-2 border-t p-5">
               <button type="button" onClick={() => setSelectedGasSale(null)} className="rounded-lg border px-4 py-2 text-sm">Close</button>

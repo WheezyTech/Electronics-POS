@@ -4,7 +4,8 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     BrandViewSet, SizeViewSet, CylinderViewSet, StockViewSet, MovementViewSet,
     DepositViewSet, RefillViewSet, ExchangeViewSet, PurchaseViewSet,
-    NewCylinderSaleViewSet, GasReportAPIView,
+    NewCylinderSaleViewSet, GasAccessoryViewSet, GasAccessoryStockViewSet,
+    GasAccessoryMovementViewSet, GasAccessorySaleViewSet, GasReportAPIView,
 )
 
 router = DefaultRouter()
@@ -18,6 +19,10 @@ router.register("refills", RefillViewSet, basename="gas-refills")
 router.register("exchanges", ExchangeViewSet, basename="gas-exchanges")
 router.register("purchases", PurchaseViewSet, basename="gas-purchases")
 router.register("sales", NewCylinderSaleViewSet, basename="gas-sales")
+router.register("accessories", GasAccessoryViewSet, basename="gas-accessories")
+router.register("accessory-stock", GasAccessoryStockViewSet, basename="gas-accessory-stock")
+router.register("accessory-movements", GasAccessoryMovementViewSet, basename="gas-accessory-movements")
+router.register("accessory-sales", GasAccessorySaleViewSet, basename="gas-accessory-sales")
 
 urlpatterns = [
     path("reports/", GasReportAPIView.as_view(), name="gas-reports"),

@@ -15,6 +15,11 @@ from .models import (
     GasCylinder,
     GasCylinderSize,
     GasExchange,
+    GasAccessory,
+    GasAccessorySale,
+    GasAccessoryStock,
+    GasAccessoryStockMovement,
+    GasCylinderSaleAccessory,
     GasPayment,
     GasPurchase,
     GasRefill,
@@ -807,3 +812,258 @@ class GasExchangeTests(TestCase):
         self.assertEqual(product_balance.quantity_on_hand, Decimal("0.000"))
         self.assertFalse(GasStockMovement.objects.exists())
         self.assertFalse(StockMovement.objects.exists())
+
+
+class GasAccessoryInventoryTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            username="accessory-manager",
+            email="accessory-manager@example.test",
+            password="test-password",
+            role="STORE_MANAGER",
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.location = StockLocation.objects.create(name="LPG Shop", code="LPG")
+        self.other_location = StockLocation.objects.create(
+            name="LPG Warehouse",
+            code="LPG-WH",
+        )
+        self.brand = GasBrand.objects.create(name="Gas Brand")
+        self.size = GasCylinderSize.objects.create(name="13kg", weight_kg=13)
+
+    def create_accessory(self, *, name="Regulator", size="13 kg", price="750.00"):
+        return GasAccessory.objects.create(
+            name=name,
+            sku=f"{name.upper().replace(' ', '-')}-{size.replace(' ', '')}",
+            accessory_type=GasAccessory.AccessoryType.REGULATOR,
+            compatible_cylinder_size=size,
+            cost_price=Decimal("500.00"),
+            selling_price=Decimal(price),
+        )
+
+    def receive(self, accessory, location, quantity):
+        return self.client.post(
+            "/api/gas/accessory-stock/record/",
+            {
+                "accessory": accessory.pk,
+                "location": location.pk,
+                "quantity_delta": quantity,
+                "unit_cost": "500.00",
+                "reference": "INV-001",
+            },
+            format="json",
+        )
+
+    def test_standalone_accessory_sale_deducts_only_its_location_stock(self):
+        regulator = self.create_accessory()
+        self.assertEqual(self.receive(regulator, self.location, 3).status_code, 201)
+        self.assertEqual(self.receive(regulator, self.other_location, 5).status_code, 201)
+
+        response = self.client.post(
+            "/api/gas/accessory-sales/create_sale/",
+            {
+                "location": self.location.pk,
+                "customer_name": "Customer",
+                "payment_method": "CASH",
+                "items": [{"accessory": regulator.pk, "quantity": 2}],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["total_amount"], "1500.00")
+        self.assertEqual(response.data["items"][0]["accessory_name"], "Regulator")
+        self.assertEqual(GasAccessorySale.objects.count(), 1)
+        self.assertEqual(GasPayment.objects.count(), 1)
+        self.assertEqual(
+            GasAccessoryStock.objects.get(
+                location=self.location,
+                accessory=regulator,
+            ).quantity,
+            1,
+        )
+        self.assertEqual(
+            GasAccessoryStock.objects.get(
+                location=self.other_location,
+                accessory=regulator,
+            ).quantity,
+            5,
+        )
+        self.assertEqual(
+            list(
+                GasAccessoryStockMovement.objects.filter(
+                    movement_type=GasAccessoryStockMovement.MovementType.SALE
+                ).values_list("quantity_delta", flat=True)
+            ),
+            [-2],
+        )
+
+    def test_standalone_sale_with_insufficient_stock_is_rolled_back(self):
+        regulator = self.create_accessory()
+        self.receive(regulator, self.location, 1)
+
+        response = self.client.post(
+            "/api/gas/accessory-sales/create_sale/",
+            {
+                "location": self.location.pk,
+                "payment_method": "CASH",
+                "items": [{"accessory": regulator.pk, "quantity": 2}],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(GasAccessorySale.objects.exists())
+        self.assertFalse(GasPayment.objects.exists())
+        self.assertEqual(
+            GasAccessoryStock.objects.get(
+                location=self.location,
+                accessory=regulator,
+            ).quantity,
+            1,
+        )
+        self.assertEqual(
+            GasAccessoryStockMovement.objects.filter(
+                movement_type=GasAccessoryStockMovement.MovementType.SALE
+            ).count(),
+            0,
+        )
+
+    def test_standalone_sale_records_split_payments_and_tax(self):
+        BusinessSettings.objects.create(tax_enabled=True, tax_rate=Decimal("16.00"))
+        regulator = self.create_accessory()
+        self.receive(regulator, self.location, 2)
+
+        response = self.client.post(
+            "/api/gas/accessory-sales/create_sale/",
+            {
+                "location": self.location.pk,
+                "payment_method": "CASH",
+                "items": [{"accessory": regulator.pk, "quantity": 1}],
+                "payments": [
+                    {"payment_method": "CASH", "amount": "500.00"},
+                    {"payment_method": "BANK", "amount": "370.00"},
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["tax_amount"], "120.00")
+        self.assertEqual(response.data["total_amount"], "870.00")
+        self.assertEqual(GasPayment.objects.count(), 2)
+        self.assertEqual(
+            GasPayment.objects.filter(
+                gas_accessory_sale__isnull=False,
+                gas_refill__isnull=True,
+                gas_exchange__isnull=True,
+                cylinder_sale__isnull=True,
+            ).count(),
+            2,
+        )
+
+    def test_cashier_cannot_remove_accessory_stock(self):
+        regulator = self.create_accessory()
+        self.receive(regulator, self.location, 2)
+        self.user.role = "CASHIER"
+        self.user.save(update_fields=["role"])
+
+        response = self.client.post(
+            "/api/gas/accessory-stock/record/",
+            {
+                "accessory": regulator.pk,
+                "location": self.location.pk,
+                "quantity_delta": -1,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            GasAccessoryStock.objects.get(
+                location=self.location,
+                accessory=regulator,
+            ).quantity,
+            2,
+        )
+
+    def test_complete_cylinder_sale_uses_separate_gas_accessory_inventory(self):
+        self.create_accessory()
+        regulator = GasAccessory.objects.get()
+        self.receive(regulator, self.location, 2)
+        GasStock.objects.create(
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            full_quantity=1,
+        )
+
+        response = self.client.post(
+            "/api/gas/sales/create_sale/",
+            {
+                "location": self.location.pk,
+                "brand": self.brand.pk,
+                "size": self.size.pk,
+                "status": "COMPLETE",
+                "quantity": 1,
+                "selling_price": "10000.00",
+                "payment_method": "CASH",
+                "gas_accessory_items": [
+                    {"accessory": regulator.pk, "quantity": 1},
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(
+            response.data["gas_accessory_items"][0]["accessory_name"],
+            "Regulator",
+        )
+        self.assertEqual(
+            GasAccessoryStock.objects.get(
+                location=self.location,
+                accessory=regulator,
+            ).quantity,
+            1,
+        )
+        self.assertEqual(GasCylinderSaleAccessory.objects.count(), 1)
+
+    def test_complete_cylinder_sale_rejects_wrong_size_regulator(self):
+        regulator = self.create_accessory(size="6 kg")
+        self.receive(regulator, self.location, 1)
+        GasStock.objects.create(
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            full_quantity=1,
+        )
+
+        response = self.client.post(
+            "/api/gas/sales/create_sale/",
+            {
+                "location": self.location.pk,
+                "brand": self.brand.pk,
+                "size": self.size.pk,
+                "status": "COMPLETE",
+                "quantity": 1,
+                "selling_price": "10000.00",
+                "payment_method": "CASH",
+                "gas_accessory_items": [
+                    {"accessory": regulator.pk, "quantity": 1},
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(NewCylinderSale.objects.exists())
+        self.assertEqual(
+            GasAccessoryStock.objects.get(
+                location=self.location,
+                accessory=regulator,
+            ).quantity,
+            1,
+        )
