@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 from datetime import timedelta
+from corsheaders.defaults import default_headers
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -107,6 +108,12 @@ CORS_ALLOWED_ORIGINS = [
     "null",
     "https://localhost",
     "capacitor://localhost",
+]
+CORS_ALLOW_HEADERS = [
+    *default_headers,
+    "x-device-timestamp",
+    "x-device-nonce",
+    "x-device-proof",
 ]
 
 ROOT_URLCONF = 'config.urls'

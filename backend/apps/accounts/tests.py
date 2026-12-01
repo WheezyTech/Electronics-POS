@@ -974,6 +974,25 @@ class LoginWithoutMfaTests(TestCase):
         self.assertNotIn("mfa_required", login_response.data)
 
 
+class DeviceProofCorsTests(TestCase):
+    def test_preflight_allows_device_proof_headers(self):
+        response = self.client.options(
+            "/api/inventory/locations/",
+            HTTP_ORIGIN="https://www.electronicspos.shop",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS=(
+                "authorization,x-device-timestamp,"
+                "x-device-nonce,x-device-proof"
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        allowed_headers = response["Access-Control-Allow-Headers"].lower()
+        self.assertIn("x-device-timestamp", allowed_headers)
+        self.assertIn("x-device-nonce", allowed_headers)
+        self.assertIn("x-device-proof", allowed_headers)
+
+
 class LoginRateLimitTests(TestCase):
     def test_repeated_bad_passwords_are_temporarily_blocked(self):
         cashier = User.objects.create_user(
