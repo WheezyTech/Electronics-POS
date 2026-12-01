@@ -900,9 +900,6 @@ export default function Gas() {
 
       {tab === "exchange" && (
         <Card title="Empty cylinder exchange">
-          <div className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
-            Exchange records the customer’s empty cylinder into empty stock and issues one full cylinder from full stock. For example, a 13kg Total exchange changes Full by -1 and Empty by +1. It will be rejected if there is not enough full stock.
-          </div>
           <form onSubmit={async (e) => {
             e.preventDefault();
             const paymentPayload = buildSplitPayments(
@@ -921,32 +918,95 @@ export default function Gas() {
               refill_payment: exchange.refill_payment,
             }, "Cylinder exchange recorded.");
             if (recorded) setReceiptSale(buildGasReceipt(recorded, "CYLINDER EXCHANGE"));
-          }} className="grid gap-3 md:grid-cols-3">
-            <Select value={exchange.location} onChange={(v) => setExchange({...exchange, location: v})} label="Location" options={locations.map(x => [x.id, x.name])}/>
-            <Select value={exchange.brand} onChange={(v) => setExchange({...exchange, brand: v})} label="Gas brand" options={brands.map(x => [x.id, x.name])}/>
-            <Select value={exchange.size} onChange={(v) => setExchange({...exchange, size: v})} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
-            <Input label="Quantity" type="number" value={exchange.quantity} onChange={(v) => setExchange({...exchange, quantity: v})}/>
-            <Input label="Refill/payment amount" type="number" value={exchange.refill_payment} onChange={(v) => setExchange({...exchange, refill_payment: v})}/>
-            <PaymentFields
-              paymentMethod={exchange.payment_method}
-              onPaymentMethodChange={(value) => setExchange({...exchange, payment_method: value})}
-              transactionReference={exchange.transaction_reference}
-              onTransactionReferenceChange={(value) => setExchange({...exchange, transaction_reference: value})}
-              splitMode={exchangeSplitMode}
-              onSplitModeChange={setExchangeSplitMode}
-              payments={exchangePayments}
-              onPaymentsChange={setExchangePayments}
-              totalDue={exchangeAmountDue}
-            />
-            <Input required={false} label="Customer name (optional)" value={exchange.customer_name} onChange={(v) => setExchange({...exchange, customer_name: v})}/>
-            <Input required={false} label="Customer phone (optional)" value={exchange.customer_phone} onChange={(v) => setExchange({...exchange, customer_phone: v})}/>
-            <Submit label="Record exchange"/>
+          }} className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">
+                <ArrowLeftRight size={19} className="mt-0.5 shrink-0 text-blue-700"/>
+                <p>
+                  Exchange an empty cylinder for a full one. Full stock decreases and empty stock increases by the quantity exchanged; the request is rejected if full stock is insufficient.
+                </p>
+              </div>
+              <section className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-orange-100 text-orange-700"><Flame size={19}/></span>
+                  <div>
+                    <h3 className="font-semibold text-slate-900">Cylinder details</h3>
+                    <p className="text-sm text-slate-500">Choose the full cylinder to issue and enter the exchange charge.</p>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  <Select value={exchange.location} onChange={(v) => setExchange({...exchange, location: v})} label="Location" options={locations.map(x => [x.id, x.name])}/>
+                  <Select value={exchange.brand} onChange={(v) => setExchange({...exchange, brand: v})} label="Gas brand" options={brands.map(x => [x.id, x.name])}/>
+                  <Select value={exchange.size} onChange={(v) => setExchange({...exchange, size: v})} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
+                  <Input label="Quantity" type="number" min="1" step="1" value={exchange.quantity} onChange={(v) => setExchange({...exchange, quantity: v})}/>
+                  <Input label="Refill/payment amount" type="number" min="0" step="0.01" value={exchange.refill_payment} onChange={(v) => setExchange({...exchange, refill_payment: v})}/>
+                  <Input required={false} label="Customer name (optional)" value={exchange.customer_name} onChange={(v) => setExchange({...exchange, customer_name: v})}/>
+                  <Input required={false} label="Customer phone (optional)" value={exchange.customer_phone} onChange={(v) => setExchange({...exchange, customer_phone: v})}/>
+                </div>
+              </section>
+              <section className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <div className="mb-4">
+                  <h3 className="font-semibold text-slate-900">Payment</h3>
+                  <p className="text-sm text-slate-500">Choose how the exchange amount is being paid.</p>
+                </div>
+                <PaymentFields
+                  paymentMethod={exchange.payment_method}
+                  onPaymentMethodChange={(value) => setExchange({...exchange, payment_method: value})}
+                  transactionReference={exchange.transaction_reference}
+                  onTransactionReferenceChange={(value) => setExchange({...exchange, transaction_reference: value})}
+                  splitMode={exchangeSplitMode}
+                  onSplitModeChange={setExchangeSplitMode}
+                  payments={exchangePayments}
+                  onPaymentsChange={setExchangePayments}
+                  totalDue={exchangeAmountDue}
+                />
+              </section>
+            </div>
+            <aside className="space-y-4 lg:sticky lg:top-4">
+              <section className="overflow-hidden rounded-2xl border border-slate-200 shadow-sm">
+                <div className="bg-slate-900 px-5 py-4 text-white">
+                  <p className="text-sm font-medium text-slate-300">Exchange summary</p>
+                  <p className="mt-2 text-xs uppercase tracking-wider text-slate-400">Amount due</p>
+                  <p className="mt-1 text-3xl font-bold">{money(exchangeAmountDue)}</p>
+                </div>
+                <div className="space-y-3 bg-white p-4">
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="text-slate-500">Cylinder</span>
+                    <span className="text-right font-semibold text-slate-800">
+                      {brands.find((item) => String(item.id) === String(exchange.brand))?.name || "Select brand"}
+                      {sizes.find((item) => String(item.id) === String(exchange.size))?.name
+                        ? ` · ${sizes.find((item) => String(item.id) === String(exchange.size)).name}`
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-500">Quantity</span>
+                    <span className="font-semibold text-slate-800">{exchange.quantity || 0}</span>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                    Full stock −{Number(exchange.quantity || 0)} · Empty stock +{Number(exchange.quantity || 0)}
+                  </div>
+                </div>
+              </section>
+              <button type="submit" className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-500/20">
+                <ArrowLeftRight size={18}/> Record exchange
+              </button>
+            </aside>
           </form>
         </Card>
       )}
 
       {tab === "sale" && (
-        <Card title="Sell a new or complete cylinder">
+        <Card title="New cylinder sale">
+          <div className="mb-5 flex items-start gap-3 rounded-xl border border-orange-100 bg-orange-50 p-4">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-orange-700 shadow-sm"><Flame size={19}/></span>
+            <div>
+              <h3 className="font-semibold text-slate-900">Build a cylinder sale</h3>
+              <p className="mt-1 text-sm leading-5 text-slate-600">
+                Select the cylinder condition and price. Complete packages can include registered gas accessories; the total updates as you build the sale.
+              </p>
+            </div>
+          </div>
           <form onSubmit={async (e) => {
             e.preventDefault();
             const paymentPayload = buildSplitPayments(
@@ -1019,12 +1079,15 @@ export default function Gas() {
               {sale.status === "COMPLETE" ? "Complete package includes gas" : "Sale includes gas"}
             </label>
             {sale.status === "COMPLETE" ? (
-              <div className="space-y-3 rounded-lg border p-3 md:col-span-3">
-                <div>
-                  <h3 className="font-medium text-slate-800">Choose registered accessories</h3>
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4 md:col-span-3 sm:p-5">
+                <div className="flex items-start gap-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-orange-100 text-orange-700"><Boxes size={18}/></span>
+                  <div>
+                    <h3 className="font-semibold text-slate-900">Package accessories</h3>
                   <p className="text-sm text-slate-500">
                     Select burners, regulators, hoses, or other gas accessories. Their gas-only selling prices are included in the total and their gas accessory stock will be reduced.
                   </p>
+                  </div>
                 </div>
                 {!gasAccessoryProducts.length && (
                   <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
@@ -1042,7 +1105,7 @@ export default function Gas() {
                     )
                     .map((row) => String(row.accessory));
                   return (
-                    <div key={index} className="grid items-end gap-2 sm:grid-cols-[1fr_150px_auto]">
+                    <div key={index} className="grid items-end gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-[1fr_150px_auto]">
                       <label className="text-sm text-slate-600">
                         Gas accessory
                         <select
@@ -1053,7 +1116,7 @@ export default function Gas() {
                               ? { ...entry, accessory: event.target.value }
                               : entry)
                           )}
-                          className="mt-1 w-full rounded-lg border p-2.5"
+                          className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                         >
                           <option value="">Select in-stock gas accessory</option>
                           {gasAccessoryProducts
@@ -1106,11 +1169,11 @@ export default function Gas() {
                 <button
                   type="button"
                   onClick={() => setSaleAccessories((current) => [...current, { accessory: "", quantity: "1" }])}
-                  className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm text-blue-700 hover:bg-blue-50"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-medium text-blue-700 transition hover:bg-blue-50"
                 >
                   <Plus size={16}/> Add another accessory
                 </button>
-                <div className="rounded-lg bg-slate-50 p-3 text-sm">
+                <div className="grid gap-3 rounded-xl bg-white p-4 text-sm sm:grid-cols-2">
                   <p>Accessories: {money(accessoryTotal)}</p>
                   <p className="font-semibold text-slate-800">
                     Cylinder and accessories total: {money(completeSaleTotal)}
@@ -1120,37 +1183,74 @@ export default function Gas() {
             ) : (
               <Input label="Accessories (comma separated)" value={sale.accessories} onChange={(v) => setSale({...sale, accessories: v})}/>
             )}
+            <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:col-span-3 sm:grid-cols-3 sm:items-center">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Cylinder package</p>
+                <p className="mt-1 font-semibold text-slate-800">{sale.status === "COMPLETE" ? "Complete" : sale.status === "EMPTY" ? "Empty" : "Full"} · {sale.quantity || 0}</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Deposit</p>
+                <p className="mt-1 font-semibold text-slate-800">{money(sale.deposit_amount)}</p>
+              </div>
+              <div className="sm:text-right">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Total due</p>
+                <p className="mt-1 text-xl font-bold text-slate-900">{money(saleAmountDue)}</p>
+              </div>
+            </div>
             <Submit label={sale.status === "COMPLETE" ? "Record complete cylinder sale" : "Record cylinder sale"}/>
           </form>
         </Card>
       )}
 
       {tab === "purchase" && (
-        <Card title="Record gas purchase">
-          <p className="mb-4 text-sm text-slate-600">
-            To exchange your empty cylinders for refilled ones from the company, record both quantities here. Full cylinders received increase full stock, and empty cylinders returned decrease empty stock (for example, receive 10 full and return 8 empty).
-          </p>
-          <form onSubmit={(e) => { e.preventDefault(); create("/gas/purchases/create_purchase/", purchase, "Gas purchase recorded."); }} className="grid gap-3 md:grid-cols-3">
-            <Select value={purchase.location} onChange={(v) => setPurchase({...purchase, location: v})} label="Destination" options={locations.map(x => [x.id, x.name])}/>
-            <Select value={purchase.supplier} onChange={(v) => setPurchase({...purchase, supplier: v})} label="Supplier" options={suppliers.map(x => [x.id, x.name])}/>
-            <Select value={purchase.brand} onChange={(v) => setPurchase({...purchase, brand: v})} label="Gas brand" options={brands.map(x => [x.id, x.name])}/>
-            <Select value={purchase.size} onChange={(v) => setPurchase({...purchase, size: v})} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
-            <Input label="Full cylinders received" type="number" value={purchase.full_cylinders_received} onChange={(v) => setPurchase({...purchase, full_cylinders_received: v})}/>
-            <Input label="Empty cylinders returned" type="number" value={purchase.empty_cylinders_returned} onChange={(v) => setPurchase({...purchase, empty_cylinders_returned: v})}/>
-            <Input label="Purchase price" type="number" value={purchase.purchase_price} onChange={(v) => setPurchase({...purchase, purchase_price: v})}/>
-            <Input label="Delivery date" type="date" value={purchase.delivery_date} onChange={(v) => setPurchase({...purchase, delivery_date: v})}/>
-            <Input label="Invoice/reference" value={purchase.invoice_reference} onChange={(v) => setPurchase({...purchase, invoice_reference: v})}/>
-            <Input label="Compliance/reference" value={purchase.compliance_reference} onChange={(v) => setPurchase({...purchase, compliance_reference: v})}/>
-            <Submit label="Record purchase"/>
+        <Card title="Gas purchase">
+          <form onSubmit={(e) => { e.preventDefault(); create("/gas/purchases/create_purchase/", purchase, "Gas purchase recorded."); }} className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">
+                <Truck size={19} className="mt-0.5 shrink-0 text-blue-700"/>
+                <p>Record supplier deliveries. Full cylinders received increase full stock; empty cylinders returned reduce empty stock.</p>
+              </div>
+              <section className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-100 text-blue-700"><Boxes size={19}/></span>
+                  <div>
+                    <h3 className="font-semibold text-slate-900">Delivery details</h3>
+                    <p className="text-sm text-slate-500">Choose the destination and identify the supplier shipment.</p>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  <Select value={purchase.location} onChange={(v) => setPurchase({...purchase, location: v})} label="Destination" options={locations.map(x => [x.id, x.name])}/>
+                  <Select value={purchase.supplier} onChange={(v) => setPurchase({...purchase, supplier: v})} label="Supplier" options={suppliers.map(x => [x.id, x.name])}/>
+                  <Select value={purchase.brand} onChange={(v) => setPurchase({...purchase, brand: v})} label="Gas brand" options={brands.map(x => [x.id, x.name])}/>
+                  <Select value={purchase.size} onChange={(v) => setPurchase({...purchase, size: v})} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
+                  <Input label="Full cylinders received" type="number" min="0" step="1" value={purchase.full_cylinders_received} onChange={(v) => setPurchase({...purchase, full_cylinders_received: v})}/>
+                  <Input label="Empty cylinders returned" type="number" min="0" step="1" value={purchase.empty_cylinders_returned} onChange={(v) => setPurchase({...purchase, empty_cylinders_returned: v})}/>
+                  <Input label="Purchase price" type="number" min="0" step="0.01" value={purchase.purchase_price} onChange={(v) => setPurchase({...purchase, purchase_price: v})}/>
+                  <Input label="Delivery date" type="date" value={purchase.delivery_date} onChange={(v) => setPurchase({...purchase, delivery_date: v})}/>
+                  <Input label="Invoice/reference" value={purchase.invoice_reference} onChange={(v) => setPurchase({...purchase, invoice_reference: v})}/>
+                  <Input label="Compliance/reference" value={purchase.compliance_reference} onChange={(v) => setPurchase({...purchase, compliance_reference: v})}/>
+                </div>
+              </section>
+            </div>
+            <aside className="space-y-4 lg:sticky lg:top-4">
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-700"><Truck size={17} className="text-blue-700"/> Delivery summary</div>
+                <div className="mt-4 space-y-3">
+                  <div className="flex justify-between text-sm"><span className="text-slate-500">Full received</span><strong className="text-emerald-700">+{Number(purchase.full_cylinders_received || 0)}</strong></div>
+                  <div className="flex justify-between text-sm"><span className="text-slate-500">Empty returned</span><strong className="text-orange-700">−{Number(purchase.empty_cylinders_returned || 0)}</strong></div>
+                  <div className="flex justify-between border-t border-slate-100 pt-3 text-sm"><span className="text-slate-500">Purchase cost</span><strong className="text-slate-900">{money(purchase.purchase_price)}</strong></div>
+                </div>
+              </section>
+              <button type="submit" className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-500/20">
+                <Truck size={18}/> Record gas purchase
+              </button>
+            </aside>
           </form>
         </Card>
       )}
 
       {tab === "stock" && (
-        <Card title="Record stock entry or adjustment">
-          <p className="mb-4 text-sm text-slate-600">
-            Choose whether to add or remove full and empty cylinders. Adjustments are restricted to managers and administrators, cannot reduce stock below zero, and are recorded in stock movement history.
-          </p>
+        <Card title="Record stock adjustment">
           <form onSubmit={(e) => {
             e.preventDefault();
             const signedQuantity = (quantity, direction) => {
@@ -1166,36 +1266,82 @@ export default function Gas() {
               reference: stockAdjustment.reference,
               notes: stockAdjustment.notes,
             }, "Gas stock recorded.");
-          }} className="grid gap-3 md:grid-cols-3">
-            <Select value={stockAdjustment.location} onChange={(v) => setStockAdjustment({...stockAdjustment, location: v})} label="Location" options={locations.map(x => [x.id, x.name])}/>
-            <Select value={stockAdjustment.brand} onChange={(v) => setStockAdjustment({...stockAdjustment, brand: v})} label="Gas brand" options={brands.map(x => [x.id, x.name])}/>
-            <Select value={stockAdjustment.size} onChange={(v) => setStockAdjustment({...stockAdjustment, size: v})} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
-            <div className="grid grid-cols-2 gap-2">
-              <Select value={stockAdjustment.full_direction} onChange={(v) => setStockAdjustment({...stockAdjustment, full_direction: v})} label="Full cylinders" options={[["ADD", "Add"], ["REMOVE", "Remove"]]}/>
-              <Input label="Quantity" type="number" min="0" step="1" value={stockAdjustment.full_quantity} onChange={(v) => setStockAdjustment({...stockAdjustment, full_quantity: v})}/>
+          }} className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 rounded-xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-900">
+                <Settings2 size={19} className="mt-0.5 shrink-0 text-amber-700"/>
+                <p>Use a stock adjustment to correct a count. Each change is recorded in movement history; stock cannot be reduced below zero.</p>
+              </div>
+              <section className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-slate-700"><Boxes size={19}/></span>
+                  <div>
+                    <h3 className="font-semibold text-slate-900">Stock and reason</h3>
+                    <p className="text-sm text-slate-500">Select the cylinder group and enter the count change.</p>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  <Select value={stockAdjustment.location} onChange={(v) => setStockAdjustment({...stockAdjustment, location: v})} label="Location" options={locations.map(x => [x.id, x.name])}/>
+                  <Select value={stockAdjustment.brand} onChange={(v) => setStockAdjustment({...stockAdjustment, brand: v})} label="Gas brand" options={brands.map(x => [x.id, x.name])}/>
+                  <Select value={stockAdjustment.size} onChange={(v) => setStockAdjustment({...stockAdjustment, size: v})} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Select value={stockAdjustment.full_direction} onChange={(v) => setStockAdjustment({...stockAdjustment, full_direction: v})} label="Full cylinders" options={[["ADD", "Add"], ["REMOVE", "Remove"]]}/>
+                    <Input label="Quantity" type="number" min="0" step="1" value={stockAdjustment.full_quantity} onChange={(v) => setStockAdjustment({...stockAdjustment, full_quantity: v})}/>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Select value={stockAdjustment.empty_direction} onChange={(v) => setStockAdjustment({...stockAdjustment, empty_direction: v})} label="Empty cylinders" options={[["ADD", "Add"], ["REMOVE", "Remove"]]}/>
+                    <Input label="Quantity" type="number" min="0" step="1" value={stockAdjustment.empty_quantity} onChange={(v) => setStockAdjustment({...stockAdjustment, empty_quantity: v})}/>
+                  </div>
+                  <Input label="Reference (optional)" value={stockAdjustment.reference} onChange={(v) => setStockAdjustment({...stockAdjustment, reference: v})} required={false}/>
+                  <Input required={false} label="Reason for adjustment (optional)" value={stockAdjustment.notes} onChange={(v) => setStockAdjustment({...stockAdjustment, notes: v})}/>
+                </div>
+              </section>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <Select value={stockAdjustment.empty_direction} onChange={(v) => setStockAdjustment({...stockAdjustment, empty_direction: v})} label="Empty cylinders" options={[["ADD", "Add"], ["REMOVE", "Remove"]]}/>
-              <Input label="Quantity" type="number" min="0" step="1" value={stockAdjustment.empty_quantity} onChange={(v) => setStockAdjustment({...stockAdjustment, empty_quantity: v})}/>
-            </div>
-            <Input label="Reference (optional)" value={stockAdjustment.reference} onChange={(v) => setStockAdjustment({...stockAdjustment, reference: v})} required={false}/>
-            <Input required={false} label="Reason for adjustment (optional)" value={stockAdjustment.notes} onChange={(v) => setStockAdjustment({...stockAdjustment, notes: v})}/>
-            <Submit label="Record stock adjustment"/>
+            <aside className="space-y-4 lg:sticky lg:top-4">
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 className="font-semibold text-slate-900">Adjustment preview</h3>
+                <p className="mt-1 text-sm text-slate-500">Changes to be recorded</p>
+                <div className="mt-4 space-y-3">
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-500">Full cylinders</span>
+                    <strong className={stockAdjustment.full_direction === "REMOVE" ? "text-red-700" : "text-emerald-700"}>
+                      {stockAdjustment.full_direction === "REMOVE" ? "−" : "+"}{Number(stockAdjustment.full_quantity || 0)}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-500">Empty cylinders</span>
+                    <strong className={stockAdjustment.empty_direction === "REMOVE" ? "text-red-700" : "text-emerald-700"}>
+                      {stockAdjustment.empty_direction === "REMOVE" ? "−" : "+"}{Number(stockAdjustment.empty_quantity || 0)}
+                    </strong>
+                  </div>
+                </div>
+              </section>
+              <button type="submit" className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-500/20">
+                <Boxes size={18}/> Record stock adjustment
+              </button>
+            </aside>
           </form>
         </Card>
       )}
 
       {tab === "sales" && (
         <div className="space-y-6">
-          <Card title="Filter Gas & LPG sales">
-            <div className="grid gap-2 md:grid-cols-5">
+          <Card title="Sales history filters">
+            <div className="mb-4 flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-blue-700 shadow-sm"><History size={18}/></span>
+              <div>
+                <h3 className="font-semibold text-slate-900">Find a gas transaction</h3>
+                <p className="mt-1 text-sm text-slate-600">Filter refills, exchanges, cylinder sales, and accessory sales by location, product, or date.</p>
+              </div>
+            </div>
+            <div className="grid gap-3 rounded-xl bg-slate-50 p-4 md:grid-cols-2 xl:grid-cols-5">
               <Select required={false} value={salesFilter.location} onChange={(value) => setSalesFilter((current) => ({ ...current, location: value }))} label="Location" options={[["", "All locations"], ...locations.map((item) => [item.id, item.name])]} />
               <Select required={false} value={salesFilter.brand} onChange={(value) => setSalesFilter((current) => ({ ...current, brand: value }))} label="Brand" options={[["", "All brands"], ...brands.map((item) => [item.id, item.name])]} />
               <Select required={false} value={salesFilter.size} onChange={(value) => setSalesFilter((current) => ({ ...current, size: value }))} label="Size" options={[["", "All sizes"], ...sizes.map((item) => [item.id, item.name])]} />
               <Input required={false} label="From date" type="date" value={salesFilter.dateFrom} onChange={(value) => setSalesFilter((current) => ({ ...current, dateFrom: value }))} />
               <Input required={false} label="To date" type="date" value={salesFilter.dateTo} onChange={(value) => setSalesFilter((current) => ({ ...current, dateTo: value }))} />
             </div>
-            <button type="button" onClick={load} className="mt-3 inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><Search size={14}/> Apply sales filters</button>
+            <button type="button" onClick={load} className="mt-3 inline-flex min-h-10 items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800"><Search size={15}/> Apply filters</button>
           </Card>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Metric title="Transactions shown" value={refills.length + exchanges.length + gasSales.length + gasAccessorySales.length} icon={History}/>
@@ -1203,7 +1349,7 @@ export default function Gas() {
             <Metric title="Exchanges" value={exchanges.length} icon={ArrowLeftRight}/>
             <Metric title="Total sales value" value={money(gasSalesTotal)} icon={ShoppingCart}/>
           </div>
-            <Card title="Sales by payment method">
+            <Card title="Payment breakdown">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {Object.entries(gasSalesByPaymentMethod).map(([method, amount]) => (
                   <div key={method} className="rounded-xl border border-slate-200 bg-slate-50 p-4">

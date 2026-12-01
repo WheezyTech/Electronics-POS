@@ -2,6 +2,7 @@ import { useState } from "react";
 import api from "../../api/axios";
 import ReceiptPreview from "../../components/ReceiptPreview";
 import { getGasAmountDue } from "./gasPricing";
+import { Boxes, Flame, PackageCheck, Plus, ShoppingBag, Truck } from "lucide-react";
 
 const money = (value) => `KSh ${Number(value || 0).toLocaleString("en-KE", { minimumFractionDigits: 2 })}`;
 const paymentOptions = [
@@ -286,6 +287,10 @@ export default function GasAccessoriesPanel({
   const availableItems = activeAccessories.filter(
     (item) => stockFor(item.id, sale.location) > 0
   );
+  const totalUnitsOnHand = stockRows.reduce(
+    (total, row) => total + Number(row.quantity || 0),
+    0
+  );
   const changeField = (setter, key, value) =>
     setter((current) => ({ ...current, [key]: value }));
 
@@ -294,38 +299,59 @@ export default function GasAccessoriesPanel({
       {message && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div>}
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
 
+      <div className="grid gap-3 sm:grid-cols-3">
+        {[
+          { label: "Active accessories", value: activeAccessories.length, detail: "Gas-only catalogue", icon: Flame, tone: "bg-orange-100 text-orange-700" },
+          { label: "Units on hand", value: totalUnitsOnHand, detail: "Across all locations", icon: Boxes, tone: "bg-blue-100 text-blue-700" },
+          { label: "Standalone sales", value: sales.length, detail: "Recent transactions", icon: ShoppingBag, tone: "bg-emerald-100 text-emerald-700" },
+        ].map(({ label, value, detail, icon: Icon, tone }) => (
+          <article key={label} className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${tone}`}><Icon size={20}/></span>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-500">{label}</p>
+              <p className="mt-0.5 text-xl font-bold text-slate-900">{Number(value).toLocaleString("en-KE")}</p>
+              <p className="text-xs text-slate-500">{detail}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+
       {canManage && (
-        <section className="rounded-2xl border bg-white p-5 shadow-sm">
-          <h2 className="text-lg font-bold">Gas accessory catalogue</h2>
-          <p className="mb-4 mt-1 text-sm text-slate-500">
-            These accessories have their own stock and do not use electronics inventory.
-          </p>
-          <form onSubmit={saveCatalog} className="grid gap-3 md:grid-cols-3">
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+          <div className="mb-5 flex items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-orange-100 text-orange-700"><Flame size={19}/></span>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Accessory catalogue</h2>
+              <p className="text-sm text-slate-500">Gas accessories have a separate catalogue and stock from electronics.</p>
+            </div>
+          </div>
+          <form onSubmit={saveCatalog} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <label className="text-sm">Item name
-              <input required value={catalog.name} onChange={(event) => changeField(setCatalog, "name", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" placeholder="Burner, regulator, hose" />
+              <input required value={catalog.name} onChange={(event) => changeField(setCatalog, "name", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10" placeholder="Burner, regulator, hose" />
             </label>
             <label className="text-sm">SKU (optional)
-              <input value={catalog.sku} onChange={(event) => changeField(setCatalog, "sku", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+              <input value={catalog.sku} onChange={(event) => changeField(setCatalog, "sku", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10" />
             </label>
             <label className="text-sm">Type
-              <select value={catalog.accessory_type} onChange={(event) => changeField(setCatalog, "accessory_type", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5">
+              <select value={catalog.accessory_type} onChange={(event) => changeField(setCatalog, "accessory_type", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10">
                 {accessoryTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
             <label className="text-sm">Cylinder fit / variant
-              <input value={catalog.compatible_cylinder_size} onChange={(event) => changeField(setCatalog, "compatible_cylinder_size", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" placeholder="13 kg, 6 kg, or universal" />
+              <input value={catalog.compatible_cylinder_size} onChange={(event) => changeField(setCatalog, "compatible_cylinder_size", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10" placeholder="13 kg, 6 kg, or universal" />
             </label>
             <label className="text-sm">Cost price
-              <input required type="number" min="0" step="0.01" value={catalog.cost_price} onChange={(event) => changeField(setCatalog, "cost_price", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+              <input required type="number" min="0" step="0.01" value={catalog.cost_price} onChange={(event) => changeField(setCatalog, "cost_price", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10" />
             </label>
             <label className="text-sm">Selling price
-              <input required type="number" min="0.01" step="0.01" value={catalog.selling_price} onChange={(event) => changeField(setCatalog, "selling_price", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+              <input required type="number" min="0.01" step="0.01" value={catalog.selling_price} onChange={(event) => changeField(setCatalog, "selling_price", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10" />
             </label>
             <label className="text-sm md:col-span-2">Description
-              <input value={catalog.description} onChange={(event) => changeField(setCatalog, "description", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" placeholder="Optional notes or compatibility details" />
+              <input value={catalog.description} onChange={(event) => changeField(setCatalog, "description", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10" placeholder="Optional notes or compatibility details" />
             </label>
             <div className="flex items-end gap-2">
-              <button disabled={busy} className="rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+              <button disabled={busy} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-50">
+                {editingId ? <PackageCheck size={16}/> : <Plus size={16}/>}
                 {editingId ? "Save changes" : "Add accessory"}
               </button>
               {editingId && <button type="button" onClick={() => { setEditingId(null); setCatalog({ name: "", sku: "", accessory_type: "BURNER", compatible_cylinder_size: "", description: "", cost_price: "", selling_price: "" }); }} className="rounded-lg border px-4 py-2.5 text-sm">Cancel</button>}
@@ -335,63 +361,75 @@ export default function GasAccessoriesPanel({
       )}
 
       {canReceive && (
-        <section className="rounded-2xl border bg-white p-5 shadow-sm">
-          <h2 className="text-lg font-bold">Receive or adjust gas accessory stock</h2>
-          <form onSubmit={receiveStock} className="mt-4 grid gap-3 md:grid-cols-3">
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+          <div className="mb-4 flex items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-100 text-emerald-700"><Truck size={19}/></span>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Receive or adjust stock</h2>
+              <p className="text-sm text-slate-500">Update accessory quantities for a specific location.</p>
+            </div>
+          </div>
+          <form onSubmit={receiveStock} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <label className="text-sm">Location
-              <select required value={receipt.location} onChange={(event) => changeField(setReceipt, "location", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5">
+              <select required value={receipt.location} onChange={(event) => changeField(setReceipt, "location", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10">
                 <option value="">Select location</option>
                 {locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </label>
             <label className="text-sm">Accessory
-              <select required value={receipt.accessory} onChange={(event) => changeField(setReceipt, "accessory", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5">
+              <select required value={receipt.accessory} onChange={(event) => changeField(setReceipt, "accessory", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10">
                 <option value="">Select accessory</option>
                 {activeAccessories.map((item) => <option key={item.id} value={item.id}>{item.name}{item.compatible_cylinder_size ? ` · ${item.compatible_cylinder_size}` : ""}</option>)}
               </select>
             </label>
             <label className="text-sm">Quantity
-              <input required type="number" min="1" step="1" value={receipt.quantity} onChange={(event) => changeField(setReceipt, "quantity", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+              <input required type="number" min="1" step="1" value={receipt.quantity} onChange={(event) => changeField(setReceipt, "quantity", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5" />
             </label>
             {canManage && <label className="text-sm">Adjustment
-              <select value={receipt.direction} onChange={(event) => changeField(setReceipt, "direction", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5">
+              <select value={receipt.direction} onChange={(event) => changeField(setReceipt, "direction", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
                 <option value="ADD">Add stock</option>
                 <option value="REMOVE">Remove stock</option>
               </select>
             </label>}
             <label className="text-sm">Unit cost (optional)
-              <input type="number" min="0" step="0.01" value={receipt.unit_cost} onChange={(event) => changeField(setReceipt, "unit_cost", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+              <input type="number" min="0" step="0.01" value={receipt.unit_cost} onChange={(event) => changeField(setReceipt, "unit_cost", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5" />
             </label>
             <label className="text-sm">Invoice / reference
-              <input value={receipt.reference} onChange={(event) => changeField(setReceipt, "reference", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+              <input value={receipt.reference} onChange={(event) => changeField(setReceipt, "reference", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5" />
             </label>
             <label className="text-sm">Notes
-              <input value={receipt.notes} onChange={(event) => changeField(setReceipt, "notes", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+              <input value={receipt.notes} onChange={(event) => changeField(setReceipt, "notes", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5" />
             </label>
-            <div><button disabled={busy} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{canManage && receipt.direction === "REMOVE" ? "Adjust stock" : "Receive stock"}</button></div>
+            <div className="flex items-end"><button disabled={busy} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50"><PackageCheck size={16}/>{canManage && receipt.direction === "REMOVE" ? "Adjust stock" : "Receive stock"}</button></div>
           </form>
         </section>
       )}
 
       {canReceive && (
-        <section className="rounded-2xl border bg-white p-5 shadow-sm">
-          <h2 className="text-lg font-bold">Sell gas accessories</h2>
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+          <div className="mb-4 flex items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-100 text-blue-700"><ShoppingBag size={19}/></span>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Sell gas accessories</h2>
+              <p className="text-sm text-slate-500">Build a multi-item sale from available stock.</p>
+            </div>
+          </div>
           <form onSubmit={sellAccessories} className="mt-4 space-y-4">
             <div className="grid gap-3 md:grid-cols-3">
               <label className="text-sm">Location
                 <select required value={sale.location} onChange={(event) => {
                   changeField(setSale, "location", event.target.value);
                   setSaleItems([{ accessory: "", quantity: "1" }]);
-                }} className="mt-1 w-full rounded-lg border p-2.5">
+                }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10">
                   <option value="">Select location</option>
                   {locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
               <label className="text-sm">Customer name (optional)
-                <input value={sale.customer_name} onChange={(event) => changeField(setSale, "customer_name", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+                <input value={sale.customer_name} onChange={(event) => changeField(setSale, "customer_name", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5" />
               </label>
               <label className="text-sm">Customer phone (optional)
-                <input value={sale.customer_phone} onChange={(event) => changeField(setSale, "customer_phone", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
+                <input value={sale.customer_phone} onChange={(event) => changeField(setSale, "customer_phone", event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2.5" />
               </label>
             </div>
             {saleItems.map((item, index) => {
@@ -400,9 +438,9 @@ export default function GasAccessoriesPanel({
               );
               const used = saleItems.filter((_, row) => row !== index).map((row) => String(row.accessory));
               return (
-                <div key={index} className="grid items-end gap-3 rounded-xl border p-3 sm:grid-cols-[1fr_150px_auto]">
+                <div key={index} className="grid items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-[1fr_150px_auto]">
                   <label className="text-sm">Accessory
-                    <select required value={item.accessory} onChange={(event) => setSaleItems((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, accessory: event.target.value } : row))} className="mt-1 w-full rounded-lg border p-2.5">
+                    <select required value={item.accessory} onChange={(event) => setSaleItems((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, accessory: event.target.value } : row))} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
                       <option value="">Select in-stock accessory</option>
                       {availableItems.filter((option) => !used.includes(String(option.id)) || String(option.id) === String(item.accessory)).map((option) => (
                         <option key={option.id} value={option.id}>
@@ -412,16 +450,16 @@ export default function GasAccessoriesPanel({
                     </select>
                   </label>
                   <label className="text-sm">Quantity
-                    <input required type="number" min="1" max={selected ? stockFor(selected.id, sale.location) : undefined} step="1" value={item.quantity} onChange={(event) => setSaleItems((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, quantity: event.target.value } : row))} className="mt-1 w-full rounded-lg border p-2.5" />
+                    <input required type="number" min="1" max={selected ? stockFor(selected.id, sale.location) : undefined} step="1" value={item.quantity} onChange={(event) => setSaleItems((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, quantity: event.target.value } : row))} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5" />
                   </label>
                   {saleItems.length > 1 && <button type="button" onClick={() => setSaleItems((current) => current.filter((_, rowIndex) => rowIndex !== index))} className="rounded-lg border px-3 py-2.5 text-sm text-red-700">Remove</button>}
                 </div>
               );
             })}
-            <button type="button" onClick={() => setSaleItems((current) => [...current, { accessory: "", quantity: "1" }])} className="rounded-lg border px-3 py-2 text-sm text-blue-700">Add another item</button>
-            <div className="rounded-xl bg-slate-50 p-3 text-sm">
-              <p>Subtotal: {money(subtotal)}</p>
-              <p className="font-semibold">Amount due: {money(due)}</p>
+            <button type="button" onClick={() => setSaleItems((current) => [...current, { accessory: "", quantity: "1" }])} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-sm font-medium text-blue-700 transition hover:bg-blue-50"><Plus size={15}/>Add another item</button>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-900 p-4 text-sm text-white">
+              <span className="text-slate-300">{saleItems.length} {saleItems.length === 1 ? "item" : "items"} · Subtotal {money(subtotal)}</span>
+              <span className="text-lg font-bold">Amount due: {money(due)}</span>
             </div>
             <div className="rounded-xl border p-3">
               <label className="flex items-center gap-2 text-sm font-medium">
@@ -466,11 +504,17 @@ export default function GasAccessoriesPanel({
         </section>
       )}
 
-      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-        <h2 className="px-5 py-4 text-lg font-bold">Gas accessory stock by location</h2>
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Accessory stock by location</h2>
+            <p className="mt-1 text-sm text-slate-500">On-hand quantities, compatibility, and selling prices.</p>
+          </div>
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{stockRows.length} stock rows</span>
+        </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Accessory", "Type", "Variant", "SKU", "Location", "On hand", "Selling price", ...(canManage ? ["Actions"] : [])].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr></thead>
+          <table className="min-w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr>{["Accessory", "Type", "Variant", "SKU", "Location", "On hand", "Selling price", ...(canManage ? ["Actions"] : [])].map((heading) => <th key={heading} className="whitespace-nowrap px-4 py-3">{heading}</th>)}</tr></thead>
             <tbody>
               {stockRows.map((row) => {
                 const item = accessories.find((accessory) => String(accessory.id) === String(row.accessory));
@@ -481,7 +525,7 @@ export default function GasAccessoriesPanel({
                   <td className="px-4 py-3">{row.compatible_cylinder_size || "—"}</td>
                   <td className="px-4 py-3">{row.accessory_sku || "—"}</td>
                   <td className="px-4 py-3">{row.location_name}</td>
-                  <td className="px-4 py-3">{row.quantity}</td>
+                  <td className="px-4 py-3"><span className={`inline-flex min-w-9 justify-center rounded-full px-2.5 py-1 text-xs font-semibold ${row.quantity > 0 ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{row.quantity}</span></td>
                   <td className="px-4 py-3">{money(row.selling_price)}</td>
                   {canManage && <td className="px-4 py-3"><button type="button" onClick={() => { setEditingId(item.id); setCatalog({ name: item.name, sku: item.sku || "", accessory_type: item.accessory_type, compatible_cylinder_size: item.compatible_cylinder_size || "", description: item.description || "", cost_price: item.cost_price, selling_price: item.selling_price }); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="text-blue-700">Edit</button></td>}
                 </tr>;
@@ -492,24 +536,33 @@ export default function GasAccessoriesPanel({
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-        <h2 className="px-5 py-4 text-lg font-bold">Recent accessory stock movements</h2>
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="border-b border-slate-100 px-5 py-4">
+          <h2 className="text-lg font-bold text-slate-900">Recent stock movements</h2>
+          <p className="mt-1 text-sm text-slate-500">A traceable record of accessory receipts and adjustments.</p>
+        </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Date", "Type", "Accessory", "Location", "Change", "Balance", "Reference"].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr></thead>
-            <tbody>{movements.slice(0, 100).map((row) => <tr key={row.id} className="border-t"><td className="px-4 py-3">{new Date(row.created_at).toLocaleString()}</td><td className="px-4 py-3">{row.movement_type}</td><td className="px-4 py-3">{row.accessory_name}</td><td className="px-4 py-3">{row.location_name}</td><td className="px-4 py-3">{row.quantity_delta > 0 ? "+" : ""}{row.quantity_delta}</td><td className="px-4 py-3">{row.quantity_after}</td><td className="px-4 py-3">{row.reference || "—"}</td></tr>)}
+          <table className="min-w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr>{["Date", "Type", "Accessory", "Location", "Change", "Balance", "Reference"].map((heading) => <th key={heading} className="whitespace-nowrap px-4 py-3">{heading}</th>)}</tr></thead>
+            <tbody>{movements.slice(0, 100).map((row) => <tr key={row.id} className="border-t border-slate-100 transition hover:bg-slate-50"><td className="whitespace-nowrap px-4 py-3">{new Date(row.created_at).toLocaleString()}</td><td className="px-4 py-3">{row.movement_type}</td><td className="px-4 py-3 font-medium text-slate-800">{row.accessory_name}</td><td className="px-4 py-3">{row.location_name}</td><td className={`px-4 py-3 font-semibold ${row.quantity_delta > 0 ? "text-emerald-700" : "text-red-700"}`}>{row.quantity_delta > 0 ? "+" : ""}{row.quantity_delta}</td><td className="px-4 py-3">{row.quantity_after}</td><td className="px-4 py-3">{row.reference || "—"}</td></tr>)}
               {!movements.length && <tr><td colSpan="7" className="px-4 py-4 text-slate-500">No accessory movements recorded.</td></tr>}
             </tbody>
           </table>
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-        <h2 className="px-5 py-4 text-lg font-bold">Standalone accessory sales</h2>
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Standalone accessory sales</h2>
+            <p className="mt-1 text-sm text-slate-500">Accessory-only purchases with their receipt history.</p>
+          </div>
+          <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">{sales.length} sales</span>
+        </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Date", "Reference", "Location", "Items", "Total", "Payment", "Actions"].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr></thead>
-            <tbody>{sales.map((item) => <tr key={item.id} className="border-t"><td className="px-4 py-3">{new Date(item.created_at).toLocaleString()}</td><td className="px-4 py-3">{item.reference}</td><td className="px-4 py-3">{item.location_name}</td><td className="px-4 py-3">{(item.items || []).map((line) => `${line.accessory_name} × ${line.quantity}`).join(", ")}</td><td className="px-4 py-3">{money(item.total_amount)}</td><td className="px-4 py-3">{item.payments?.map((payment) => payment.payment_method).join(", ") || item.payment_method || "—"}</td><td className="px-4 py-3"><button type="button" onClick={() => setReceiptSale(accessoryReceipt(item))} className="text-blue-700">Print receipt</button></td></tr>)}
+          <table className="min-w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr>{["Date", "Reference", "Location", "Items", "Total", "Payment", "Actions"].map((heading) => <th key={heading} className="whitespace-nowrap px-4 py-3">{heading}</th>)}</tr></thead>
+            <tbody>{sales.map((item) => <tr key={item.id} className="border-t border-slate-100 transition hover:bg-slate-50"><td className="whitespace-nowrap px-4 py-3">{new Date(item.created_at).toLocaleString()}</td><td className="px-4 py-3 font-medium text-slate-800">{item.reference}</td><td className="px-4 py-3">{item.location_name}</td><td className="max-w-sm px-4 py-3">{(item.items || []).map((line) => `${line.accessory_name} × ${line.quantity}`).join(", ")}</td><td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">{money(item.total_amount)}</td><td className="px-4 py-3">{item.payments?.map((payment) => payment.payment_method).join(", ") || item.payment_method || "—"}</td><td className="px-4 py-3"><button type="button" onClick={() => setReceiptSale(accessoryReceipt(item))} className="whitespace-nowrap rounded-lg px-2 py-1 font-medium text-blue-700 transition hover:bg-blue-50">Print receipt</button></td></tr>)}
               {!sales.length && <tr><td colSpan="7" className="px-4 py-4 text-slate-500">No standalone accessory sales yet.</td></tr>}
             </tbody>
           </table>
