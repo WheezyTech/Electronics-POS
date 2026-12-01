@@ -2,7 +2,6 @@
 from datetime import timedelta
 import logging
 import secrets
-import uuid
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -32,7 +31,6 @@ from .serializers import (
     OfflineAuthorizationSerializer,
     UserManagementSerializer,
     MyProfileSerializer,
-    LoginMfaVerifySerializer,
 )
 
 from .permissions import IsAdministrator, IsStoreManager
@@ -44,7 +42,6 @@ from .email_tokens import (
 from .models import (
     AccountVerificationAudit,
     Device,
-    LoginChallenge,
     OfflineAuthorization,
     SecurityEvent,
     UserSession,
@@ -96,31 +93,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         else:
             record_login_failure(username, ip_address)
         return response
-
-
-class LoginMfaVerifyView(APIView):
-    permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "login_mfa"
-
-    def post(self, request):
-        payload = request.data if isinstance(request.data, dict) else {}
-        try:
-            challenge_id = uuid.UUID(str(payload.get("challenge_id", "")))
-        except (TypeError, ValueError):
-            challenge_id = None
-        if challenge_id:
-            challenge = LoginChallenge.objects.filter(pk=challenge_id).select_related(
-                "user"
-            ).first()
-            if challenge:
-                request.security_username = challenge.user.username
-        serializer = LoginMfaVerifySerializer(
-            data=request.data,
-            context={"request": request},
-        )
-        serializer.is_valid(raise_exception=True)
-        return Response(serializer.validated_data)
 
 
 class DeviceTokenRefreshView(TokenRefreshView):
@@ -710,10 +682,6 @@ class PasswordResetConfirmView(APIView):
 
         user.set_password(password)
         user.save(update_fields=["password"])
-        LoginChallenge.objects.filter(
-            user=user,
-            consumed_at__isnull=True,
-        ).update(consumed_at=timezone.now())
         for session in UserSession.objects.filter(
             user=user,
             revoked_at__isnull=True,

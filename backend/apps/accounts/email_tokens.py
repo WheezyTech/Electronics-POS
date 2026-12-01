@@ -147,20 +147,6 @@ def send_password_reset(user):
     )
 
 
-def send_login_mfa_code(user, code):
-    message = (
-        f"Hello {user.username},\n\n"
-        f"Your Electronics POS sign-in verification code is {code}. "
-        "It expires in five minutes. If you did not sign in, contact "
-        "your administrator."
-    )
-    return _send_resend_email(
-        "Your Electronics POS sign-in code",
-        message,
-        user.email,
-    )
-
-
 def send_contact_message(*, name, email, phone, subject, message):
     recipient = getattr(settings, "CONTACT_TO_EMAIL", "")
     if not recipient:

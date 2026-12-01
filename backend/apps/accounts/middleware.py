@@ -34,19 +34,9 @@ class SecurityEventMiddleware:
 
         if path == "/api/auth/login/":
             if status_code == 200:
-                response_data = getattr(response, "data", None)
-                event_type = (
-                    "MFA_CHALLENGE"
-                    if isinstance(response_data, dict)
-                    and response_data.get("mfa_required")
-                    else "LOGIN_SUCCESS"
-                )
+                event_type = "LOGIN_SUCCESS"
             else:
                 event_type = "LOGIN_FAILED"
-                severity = SecurityEvent.Severity.WARNING
-        elif path == "/api/auth/mfa/verify/":
-            event_type = "MFA_SUCCESS" if status_code == 200 else "MFA_FAILED"
-            if status_code != 200:
                 severity = SecurityEvent.Severity.WARNING
         elif status_code in (401, 403):
             event_type = "ACCESS_DENIED"

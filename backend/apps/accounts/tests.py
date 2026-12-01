@@ -940,18 +940,14 @@ class DeviceAuthenticationTests(TestCase):
         session = UserSession.objects.get(pk=session_id)
         self.assertEqual(session.refresh_jti, rotated["jti"])
 
-class LoginMfaTests(TestCase):
-    @patch("apps.accounts.serializers.send_login_mfa_code")
-    def test_privileged_login_requires_email_code_and_device_proof(
-        self,
-        send_code,
-    ):
+class LoginWithoutMfaTests(TestCase):
+    def test_privileged_login_returns_tokens_without_email_code(self):
         admin = User.objects.create_user(
             username="mfa-admin",
             email="mfa-admin@example.com",
             password="Secure-mfa-admin-password-928!",
             role=User.Role.ADMINISTRATOR,
-            email_verified=True,
+            email_verified=False,
         )
         private_key = ec.generate_private_key(ec.SECP256R1())
         sync_id = uuid.uuid4()
@@ -963,37 +959,19 @@ class LoginMfaTests(TestCase):
                 admin,
                 "Secure-mfa-admin-password-928!",
                 sync_id,
-                "MFA test device",
+                "Admin login test device",
                 Device.Platform.DESKTOP,
                 private_key,
             ),
             format="json",
         )
 
-        self.assertEqual(login_response.status_code, 200)
-        self.assertTrue(login_response.data["mfa_required"])
-        send_code.assert_called_once()
-        otp = send_code.call_args.args[1]
-        request_headers = _device_request_headers(
-            private_key,
-            "POST",
-            reverse("mfa-verify"),
-        )
-        mfa_response = client.post(
-            reverse("mfa-verify"),
-            {
-                "challenge_id": login_response.data["challenge_id"],
-                "otp": otp,
-                "device_timestamp": request_headers["HTTP_X_DEVICE_TIMESTAMP"],
-                "device_nonce": request_headers["HTTP_X_DEVICE_NONCE"],
-                "device_proof": request_headers["HTTP_X_DEVICE_PROOF"],
-            },
-            format="json",
-            **request_headers,
-        )
-
-        self.assertEqual(mfa_response.status_code, 200, mfa_response.data)
-        self.assertIn("session_id", mfa_response.data)
+        self.assertEqual(login_response.status_code, 200, login_response.data)
+        self.assertIn("access", login_response.data)
+        self.assertIn("refresh", login_response.data)
+        self.assertIn("session_id", login_response.data)
+        self.assertEqual(login_response.data["user"]["id"], admin.id)
+        self.assertNotIn("mfa_required", login_response.data)
 
 
 class LoginRateLimitTests(TestCase):

@@ -143,20 +143,3 @@ export async function createRequestDeviceProof(method, pathname) {
     signature: proof.device_proof,
   };
 }
-
-export async function createMfaDeviceProof() {
-  const proof = await createRequestDeviceProof(
-    "POST",
-    new URL("/api/auth/mfa/verify/", window.location.origin).pathname
-  );
-  return {
-    device_timestamp: proof.timestamp,
-    device_nonce: proof.nonce,
-    device_proof: proof.signature,
-    headers: {
-      "X-Device-Timestamp": proof.timestamp,
-      "X-Device-Nonce": proof.nonce,
-      "X-Device-Proof": proof.signature,
-    },
-  };
-}

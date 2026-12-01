@@ -3,7 +3,6 @@ import { createContext, useContext, useEffect, useState } from "react";
 import api from "../api/axios";
 import {
   createLoginDeviceProof,
-  createMfaDeviceProof,
   getDeviceIdentity,
 } from "../api/deviceIdentity";
 import {
@@ -139,8 +138,6 @@ export function AuthProvider({ children }) {
       ...deviceProof,
     }, { skipAuth: true, skipDeviceProof: true });
 
-    if (response.data.mfa_required) return response.data;
-
     const access = response.data.access;
     const refresh = response.data.refresh;
 
@@ -163,39 +160,6 @@ export function AuthProvider({ children }) {
     setIsLocked(false);
     setIsOffline(false);
 
-    return response.data;
-  };
-
-  const completeMfa = async (challengeId, otp) => {
-    const proof = await createMfaDeviceProof();
-    const response = await api.post("/auth/mfa/verify/", {
-      challenge_id: challengeId,
-      otp,
-      device_timestamp: proof.device_timestamp,
-      device_nonce: proof.device_nonce,
-      device_proof: proof.device_proof,
-    }, {
-      skipAuth: true,
-      skipDeviceProof: true,
-      headers: proof.headers,
-    });
-    const { access, refresh } = response.data;
-    if (!access || !refresh) {
-      throw new Error("Verification response did not contain JWT tokens.");
-    }
-    localStorage.setItem("access_token", access);
-    localStorage.setItem("refresh_token", refresh);
-    const userProfile = {
-      ...response.data.user,
-      offline_authorizations: response.data.offline_authorizations || [],
-    };
-    localStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(userProfile));
-    setUser(userProfile);
-    setPinConfigured(
-      ["CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"].includes(userProfile.role) && hasCashierPin(userProfile.id)
-    );
-    setIsLocked(false);
-    setIsOffline(false);
     return response.data;
   };
 
@@ -267,7 +231,6 @@ export function AuthProvider({ children }) {
       isLocked,
       pinConfigured,
       login,
-      completeMfa,
       logout,
       configureCashierPin,
       lockSession,

@@ -6,7 +6,7 @@ import { useAuth } from "../../context/AuthContext";
 import webLogo from "../../../assets/branding/Electronics POS Web logo.png";
 
 export default function Login() {
-  const { login, completeMfa } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -14,8 +14,6 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [challenge, setChallenge] = useState(null);
-  const [otp, setOtp] = useState("");
 
   const finishLogin = (response) => {
     const returnTo = location.state?.from;
@@ -36,37 +34,13 @@ export default function Login() {
 
     try {
       const response = await login(username, password);
-      if (response.mfa_required) {
-        setChallenge(response);
-      } else {
-        finishLogin(response);
-      }
+      finishLogin(response);
     } catch (err) {
       setError(
         err.response?.data?.detail ||
         err.response?.data?.non_field_errors?.[0] ||
         err.message ||
         "Login failed. Check your credentials."
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleMfaSubmit = async (e) => {
-    e.preventDefault();
-    setError("");
-    setSubmitting(true);
-    try {
-      const response = await completeMfa(challenge.challenge_id, otp);
-      finishLogin(response);
-    } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-        err.response?.data?.otp?.[0] ||
-        err.response?.data?.non_field_errors?.[0] ||
-        err.message ||
-        "Verification failed. Check the code and try again."
       );
     } finally {
       setSubmitting(false);
@@ -94,48 +68,6 @@ export default function Login() {
           </div>
         )}
 
-        {challenge ? (
-          <form onSubmit={handleMfaSubmit} className="space-y-5">
-            <p className="text-sm text-slate-600">
-              Enter the six-digit sign-in code sent to {challenge.email_hint}.
-            </p>
-            <div>
-              <label className="mb-2 block text-sm font-medium text-slate-700">
-                Verification code
-              </label>
-              <input
-                type="text"
-                required
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                value={otp}
-                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
-                placeholder="000000"
-                className="w-full rounded-lg border border-slate-300 p-3 text-center text-lg tracking-[0.4em]"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={submitting || otp.length !== 6}
-              className="w-full rounded-lg bg-blue-600 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {submitting ? "Verifying..." : "Verify and sign in"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setChallenge(null);
-                setOtp("");
-                setError("");
-              }}
-              className="w-full text-sm font-medium text-blue-700 hover:text-blue-800"
-            >
-              Return to sign in
-            </button>
-          </form>
-        ) : (
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
             <label className="mb-2 block text-sm font-medium text-slate-700">
@@ -184,9 +116,7 @@ export default function Login() {
             {submitting ? "Signing in..." : "Sign in"}
           </button>
         </form>
-        )}
 
-        {!challenge && (
         <div className="mt-4 text-center">
           <Link
             to="/forgot-password"
@@ -195,9 +125,7 @@ export default function Login() {
             Forgot password?
           </Link>
         </div>
-        )}
 
-        {!challenge && (
         <div className="mt-6 border-t border-slate-200 pt-5">
           <p className="mb-3 text-center text-sm font-medium text-slate-700">
             Get the Electronics POS app
@@ -229,7 +157,6 @@ export default function Login() {
             Windows releases are hosted on GitHub. Download the Android app here.
           </p>
         </div>
-        )}
 
         <p className="mt-8 text-center text-xs text-slate-400">
           Electronics POS Management System

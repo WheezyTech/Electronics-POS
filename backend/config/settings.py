@@ -139,7 +139,6 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_THROTTLE_RATES': {
         'login': '20/hour',
-        'login_mfa': '10/hour',
         'email_verification': '10/hour',
         'password_reset': '5/hour',
         'phone_verification': '10/hour',
