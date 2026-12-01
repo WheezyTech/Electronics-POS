@@ -38,6 +38,8 @@ import About from "./pages/public/About";
 import Services from "./pages/public/Services";
 import Contact from "./pages/public/Contact";
 import Support from "./pages/support/Support";
+import SecurityDashboard from "./pages/security/SecurityDashboard";
+import Sessions from "./pages/security/Sessions";
 
 // Electron exposes electronAPI through the preload script.
 const Router = window.electronAPI ? HashRouter : BrowserRouter;
@@ -103,6 +105,12 @@ function App() {
           <Route element={<ProtectedRoute />}>
             <Route element={<DashboardLayout />}>
               <Route path="/updates" element={<AppUpdates />} />
+              <Route path="/sessions" element={<Sessions />} />
+              <Route
+                element={<ProtectedRoute allowedRoles={["ADMINISTRATOR"]} />}
+              >
+                <Route path="/security" element={<SecurityDashboard />} />
+              </Route>
               <Route
                 element={
                   <ProtectedRoute

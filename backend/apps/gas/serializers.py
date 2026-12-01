@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from .models import (
     GasBrand, GasCylinderSize, GasCylinder, GasStock, GasStockMovement,
-    GasRefill, GasExchange, GasPurchase, CylinderDeposit, GasPayment,
+    GasRefill, GasRefillItem, GasExchange, GasPurchase, CylinderDeposit, GasPayment,
     GasAccessory, GasAccessoryStock, GasAccessoryStockMovement,
     GasAccessorySale, GasAccessorySaleItem, GasCylinderSaleAccessory,
     NewCylinderSale, NewCylinderSaleAccessory,
@@ -146,6 +146,8 @@ class CylinderDepositSerializer(serializers.ModelSerializer):
 
 class GasRefillSerializer(serializers.ModelSerializer):
     payments = GasPaymentSerializer(many=True, read_only=True)
+    items = serializers.SerializerMethodField()
+    total_quantity = serializers.SerializerMethodField()
     brand_name = serializers.CharField(source="brand.name", read_only=True)
     customer_brand_name = serializers.CharField(
         source="customer_brand.name", read_only=True, allow_null=True
@@ -158,6 +160,56 @@ class GasRefillSerializer(serializers.ModelSerializer):
         model = GasRefill
         fields = "__all__"
         read_only_fields = ["reference", "total_amount", "recorded_by", "created_at"]
+
+    def get_items(self, refill):
+        items = list(refill.items.all())
+        if not items:
+            return [{
+                "id": None,
+                "brand": refill.brand_id,
+                "brand_name": refill.brand.name,
+                "customer_brand": refill.customer_brand_id or refill.brand_id,
+                "customer_brand_name": (
+                    refill.customer_brand.name
+                    if refill.customer_brand_id
+                    else refill.brand.name
+                ),
+                "size": refill.size_id,
+                "size_name": refill.size.name,
+                "quantity": refill.quantity,
+                "refill_price": refill.refill_price,
+                "total_amount": refill.refill_price * refill.quantity,
+            }]
+        return GasRefillItemSerializer(items, many=True).data
+
+    def get_total_quantity(self, refill):
+        items = list(refill.items.all())
+        return sum(item.quantity for item in items) if items else refill.quantity
+
+
+class GasRefillItemSerializer(serializers.ModelSerializer):
+    brand_name = serializers.CharField(source="brand.name", read_only=True)
+    customer_brand_name = serializers.CharField(
+        source="customer_brand.name",
+        read_only=True,
+    )
+    size_name = serializers.CharField(source="size.name", read_only=True)
+
+    class Meta:
+        model = GasRefillItem
+        fields = [
+            "id",
+            "brand",
+            "brand_name",
+            "customer_brand",
+            "customer_brand_name",
+            "size",
+            "size_name",
+            "quantity",
+            "refill_price",
+            "total_amount",
+        ]
+        read_only_fields = fields
 
 
 class GasExchangeSerializer(serializers.ModelSerializer):

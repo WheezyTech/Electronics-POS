@@ -23,6 +23,7 @@ from .models import (
     GasPayment,
     GasPurchase,
     GasRefill,
+    GasRefillItem,
     GasStock,
     GasStockMovement,
     NewCylinderSale,
@@ -695,6 +696,126 @@ class GasExchangeTests(TestCase):
                 (customer_brand.pk, "EMPTY", 1),
             },
         )
+
+    def test_refill_records_multiple_brands_and_charges_the_combined_total(self):
+        afri_brand = GasBrand.objects.create(name="Afri Gas")
+        rubis_brand = GasBrand.objects.create(name="Rubis")
+        total_stock = GasStock.objects.create(
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            full_quantity=2,
+        )
+        afri_stock = GasStock.objects.create(
+            location=self.location,
+            brand=afri_brand,
+            size=self.size,
+            full_quantity=2,
+        )
+
+        response = self.client.post(
+            "/api/gas/refills/create_refill/",
+            {
+                "location": self.location.pk,
+                "payment_method": "CASH",
+                "items": [
+                    {
+                        "brand": self.brand.pk,
+                        "customer_brand": rubis_brand.pk,
+                        "size": self.size.pk,
+                        "quantity": 1,
+                        "refill_price": "900.00",
+                    },
+                    {
+                        "brand": afri_brand.pk,
+                        "customer_brand": afri_brand.pk,
+                        "size": self.size.pk,
+                        "quantity": 2,
+                        "refill_price": "750.00",
+                    },
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        refill = GasRefill.objects.get()
+        self.assertEqual(refill.total_amount, Decimal("2400.00"))
+        self.assertEqual(refill.quantity, 1)
+        self.assertEqual(refill.items.count(), 2)
+        self.assertEqual(response.data["total_quantity"], 3)
+        self.assertEqual(
+            {item["brand_name"] for item in response.data["items"]},
+            {"Total", "Afri Gas"},
+        )
+        self.assertEqual(refill.payments.get().amount, Decimal("2400.00"))
+        total_stock.refresh_from_db()
+        afri_stock.refresh_from_db()
+        self.assertEqual(total_stock.full_quantity, 1)
+        self.assertEqual(afri_stock.full_quantity, 0)
+        self.assertEqual(
+            GasStock.objects.get(
+                location=self.location,
+                brand=rubis_brand,
+                size=self.size,
+            ).empty_quantity,
+            1,
+        )
+        self.assertEqual(
+            GasStock.objects.get(
+                location=self.location,
+                brand=afri_brand,
+                size=self.size,
+            ).empty_quantity,
+            2,
+        )
+        self.assertEqual(GasStockMovement.objects.count(), 4)
+        filtered_response = self.client.get(
+            "/api/gas/refills/",
+            {"brand": afri_brand.pk},
+        )
+        self.assertEqual(filtered_response.status_code, 200)
+        self.assertEqual(len(filtered_response.data), 1)
+
+    def test_multi_brand_refill_rolls_back_if_any_line_has_insufficient_stock(self):
+        afri_brand = GasBrand.objects.create(name="Afri Gas")
+        stock = GasStock.objects.create(
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            full_quantity=1,
+        )
+
+        response = self.client.post(
+            "/api/gas/refills/create_refill/",
+            {
+                "location": self.location.pk,
+                "payment_method": "CASH",
+                "items": [
+                    {
+                        "brand": self.brand.pk,
+                        "size": self.size.pk,
+                        "quantity": 1,
+                        "refill_price": "900.00",
+                    },
+                    {
+                        "brand": afri_brand.pk,
+                        "size": self.size.pk,
+                        "quantity": 1,
+                        "refill_price": "750.00",
+                    },
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(GasRefill.objects.exists())
+        self.assertFalse(GasRefillItem.objects.exists())
+        self.assertFalse(GasPayment.objects.exists())
+        self.assertFalse(GasStockMovement.objects.exists())
+        stock.refresh_from_db()
+        self.assertEqual(stock.full_quantity, 1)
 
     def create_accessory(self, *, stock_quantity):
         category = Category.objects.create(name="Gas and LPG products")

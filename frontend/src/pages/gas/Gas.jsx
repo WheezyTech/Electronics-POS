@@ -83,6 +83,14 @@ const createPaymentRow = (paymentMethod = "CASH", amount = "0.00", transactionRe
   amount,
   transaction_reference: transactionReference,
 });
+const createRefillLine = () => ({
+  id: `${Date.now()}-${Math.random()}`,
+  brand: "",
+  customer_brand: "",
+  size: "",
+  quantity: "1",
+  refill_price: "",
+});
 const dateTimeMillis = (value) => {
   if (!value) return "—";
   const date = new Date(value);
@@ -91,6 +99,12 @@ const dateTimeMillis = (value) => {
     dateStyle: "medium",
     timeStyle: "short",
   })}.${String(date.getMilliseconds()).padStart(3, "0")}`;
+};
+const refillItemNames = (refill, field) => {
+  const values = refill.items?.length
+    ? refill.items.map((item) => item[field])
+    : [refill[field]];
+  return [...new Set(values.filter(Boolean))].join(", ") || "—";
 };
 const buildGasReceipt = (transaction, label) => {
   const total = transaction.total_amount || transaction.refill_payment || "0.00";
@@ -119,6 +133,15 @@ const buildGasReceipt = (transaction, label) => {
     line_total: item.line_total,
   }));
   const allAccessoryItems = [...accessoryItems, ...gasAccessoryItems];
+  const refillItems = transaction.items?.length
+    ? transaction.items.map((item) => ({
+        id: item.id || `${transaction.reference}-${item.brand}-${item.size}`,
+        product_name: `${label} — ${item.brand_name} (${item.size_name}); empty returned: ${item.customer_brand_name}`,
+        quantity: item.quantity,
+        unit_price: item.refill_price,
+        line_total: item.total_amount,
+      }))
+    : [cylinderItem];
 
   return {
     reference: transaction.reference,
@@ -136,7 +159,9 @@ const buildGasReceipt = (transaction, label) => {
       ? total
       : String(Number(total) + Number(transaction.tax_amount || 0)),
     sync_status: "SYNCHRONIZED",
-    items: allAccessoryItems.length ? [cylinderItem, ...allAccessoryItems] : [cylinderItem],
+    items: allAccessoryItems.length
+      ? [...refillItems, ...allAccessoryItems]
+      : refillItems,
     payments: transaction.payments?.length ? transaction.payments.map((payment) => ({
       id: payment.id,
       payment_method: payment.payment_method,
@@ -198,6 +223,7 @@ export default function Gas() {
   });
 
   const [refill, setRefill] = useState({ location: "", brand: "", customer_brand: "", size: "", quantity: "1", refill_price: "", payment_method: "", customer_name: "", customer_phone: "", transaction_reference: "" });
+  const [additionalRefills, setAdditionalRefills] = useState([]);
   const [exchange, setExchange] = useState({ location: "", brand: "", size: "", quantity: "1", refill_payment: "", payment_method: "", customer_name: "", customer_phone: "", transaction_reference: "" });
   const [sale, setSale] = useState({ location: "", brand: "", size: "", status: "FULL", quantity: "1", selling_price: "", deposit_amount: "", includes_gas: true, payment_method: "", customer_name: "", customer_phone: "", transaction_reference: "", accessories: "" });
   const [refillSplitMode, setRefillSplitMode] = useState(false);
@@ -308,10 +334,37 @@ export default function Gas() {
         + Number(payment.amount || 0);
     });
   });
+  const refillSubtotal = [
+    refill,
+    ...additionalRefills,
+  ].reduce(
+    (total, line) =>
+      total + Number(line.refill_price || 0) * Number(line.quantity || 0),
+    0
+  );
   const refillAmountDue = getGasAmountDue(
-    Number(refill.refill_price || 0) * Number(refill.quantity || 0),
+    refillSubtotal,
     businessSettings
   );
+  const refillTaxAmount = businessSettings?.tax_enabled
+    ? businessSettings.prices_include_tax
+      ? Number((
+          refillSubtotal
+          - (refillSubtotal * 100)
+            / (100 + Number(businessSettings.tax_rate || 0))
+        ).toFixed(2))
+      : Number((refillAmountDue - refillSubtotal).toFixed(2))
+    : 0;
+  const updateAdditionalRefill = (id, field, value) => {
+    setAdditionalRefills((current) => current.map((line) => {
+      if (line.id !== id) return line;
+      const updated = { ...line, [field]: value };
+      if (field === "brand" && !line.customer_brand) {
+        updated.customer_brand = value;
+      }
+      return updated;
+    }));
+  };
   const exchangeAmountDue = getGasAmountDue(
     Number(exchange.refill_payment || 0),
     businessSettings
@@ -638,10 +691,7 @@ export default function Gas() {
       )}
 
       {tab === "refill" && (
-        <Card title="Record gas refill">
-          <p className="mb-4 text-sm text-slate-600">
-            Record the empty cylinder brand received and the full cylinder brand supplied. If the brands differ, stock records the empty under the customer’s brand and the full cylinder under the supplied brand.
-          </p>
+        <Card title="Gas refill checkout">
           <form onSubmit={async (e) => {
             e.preventDefault();
             const paymentPayload = buildSplitPayments(
@@ -655,33 +705,195 @@ export default function Gas() {
             }
             const recorded = await create("/gas/refills/create_refill/", {
               ...refill,
+              items: [refill, ...additionalRefills].map((line) => ({
+                brand: line.brand,
+                customer_brand: line.customer_brand || line.brand,
+                size: line.size,
+                quantity: Number(line.quantity),
+                refill_price: line.refill_price,
+              })),
               ...(paymentPayload.payments ? { payments: paymentPayload.payments } : {}),
               customer_brand: refill.customer_brand || refill.brand,
               quantity: Number(refill.quantity),
               refill_price: refill.refill_price,
             }, "Gas refill recorded.");
             if (recorded) setReceiptSale(buildGasReceipt(recorded, "GAS REFILL"));
-          }} className="grid gap-3 md:grid-cols-3">
-            <Select value={refill.location} onChange={(v) => setRefill({...refill, location: v})} label="Location" options={locations.map(x => [x.id, x.name])}/>
-            <Select value={refill.customer_brand} onChange={(v) => setRefill({...refill, customer_brand: v})} label="Customer's empty cylinder brand" options={brands.map(x => [x.id, x.name])}/>
-            <Select value={refill.brand} onChange={(v) => setRefill({...refill, brand: v, customer_brand: refill.customer_brand || v})} label="Full cylinder brand supplied" options={brands.map(x => [x.id, x.name])}/>
-            <Select value={refill.size} onChange={(v) => setRefill({...refill, size: v})} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
-            <Input label="Quantity" type="number" value={refill.quantity} onChange={(v) => setRefill({...refill, quantity: v})}/>
-            <Input label="Refill price" type="number" value={refill.refill_price} onChange={(v) => setRefill({...refill, refill_price: v})}/>
-            <PaymentFields
-              paymentMethod={refill.payment_method}
-              onPaymentMethodChange={(value) => setRefill({...refill, payment_method: value})}
-              transactionReference={refill.transaction_reference}
-              onTransactionReferenceChange={(value) => setRefill({...refill, transaction_reference: value})}
-              splitMode={refillSplitMode}
-              onSplitModeChange={setRefillSplitMode}
-              payments={refillPayments}
-              onPaymentsChange={setRefillPayments}
-              totalDue={refillAmountDue}
-            />
-            <Input required={false} label="Customer name (optional)" value={refill.customer_name} onChange={(v) => setRefill({...refill, customer_name: v})}/>
-            <Input required={false} label="Customer phone (optional)" value={refill.customer_phone} onChange={(v) => setRefill({...refill, customer_phone: v})}/>
-            <Submit label="Record refill"/>
+          }} className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_310px]">
+            <div className="space-y-5">
+              <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-100 text-blue-700">
+                    <ShoppingCart size={19}/>
+                  </span>
+                  <div>
+                    <h3 className="font-semibold text-slate-900">Customer & location</h3>
+                    <p className="text-sm text-slate-500">Choose where this refill is being recorded.</p>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  <Select value={refill.location} onChange={(v) => setRefill({...refill, location: v})} label="Location" options={locations.map(x => [x.id, x.name])}/>
+                  <Input required={false} label="Customer name (optional)" value={refill.customer_name} onChange={(v) => setRefill({...refill, customer_name: v})}/>
+                  <Input required={false} label="Customer phone (optional)" value={refill.customer_phone} onChange={(v) => setRefill({...refill, customer_phone: v})}/>
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="grid h-10 w-10 place-items-center rounded-xl bg-orange-100 text-orange-700">
+                      <Flame size={19}/>
+                    </span>
+                    <div>
+                      <h3 className="font-semibold text-slate-900">Refill items</h3>
+                      <p className="text-sm text-slate-500">Add separate lines for different brands or cylinder sizes.</p>
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+                    {1 + additionalRefills.length} {1 + additionalRefills.length === 1 ? "line" : "lines"}
+                  </span>
+                </div>
+                <div className="space-y-3">
+                  {[
+                    { ...refill, id: "primary-refill" },
+                    ...additionalRefills,
+                  ].map((line, index) => {
+                    const isPrimary = index === 0;
+                    const updateLine = (field, value) => {
+                      if (isPrimary) {
+                        setRefill((current) => ({
+                          ...current,
+                          [field]: value,
+                          ...(field === "brand" && !current.customer_brand
+                            ? { customer_brand: value }
+                            : {}),
+                        }));
+                      } else {
+                        updateAdditionalRefill(line.id, field, value);
+                      }
+                    };
+                    const lineTotal = Number(line.refill_price || 0) * Number(line.quantity || 0);
+
+                    return (
+                      <div key={line.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                        <div className="mb-4 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2">
+                            <span className="grid h-7 w-7 place-items-center rounded-lg bg-blue-50 text-xs font-bold text-blue-700">
+                              {String(index + 1).padStart(2, "0")}
+                            </span>
+                            <h4 className="font-semibold text-slate-800">Refill line {index + 1}</h4>
+                          </div>
+                          {!isPrimary && (
+                            <button
+                              type="button"
+                              onClick={() => setAdditionalRefills((current) => current.filter((item) => item.id !== line.id))}
+                              className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 text-sm font-medium text-red-700 transition hover:bg-red-50"
+                            >
+                              <X size={15}/> Remove
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                          <Select value={line.customer_brand} onChange={(value) => updateLine("customer_brand", value)} label="Customer's empty cylinder brand" options={brands.map(x => [x.id, x.name])}/>
+                          <Select value={line.brand} onChange={(value) => updateLine("brand", value)} label="Full cylinder brand supplied" options={brands.map(x => [x.id, x.name])}/>
+                          <Select value={line.size} onChange={(value) => updateLine("size", value)} label="Cylinder size" options={sizes.map(x => [x.id, x.name])}/>
+                          <Input label="Quantity" type="number" min="1" step="1" value={line.quantity} onChange={(value) => updateLine("quantity", value)}/>
+                          <Input label="Refill price per cylinder" type="number" min="0" step="0.01" value={line.refill_price} onChange={(value) => updateLine("refill_price", value)}/>
+                          <div className="flex min-h-16 flex-col justify-center rounded-xl bg-orange-50 px-3 py-2">
+                            <span className="text-xs font-medium text-orange-800">Line total</span>
+                            <strong className="mt-0.5 text-base text-slate-900">{money(lineTotal)}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdditionalRefills((current) => [...current, createRefillLine()])}
+                  className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-4 py-2.5 text-sm font-semibold text-blue-700 transition hover:border-blue-500 hover:bg-blue-50"
+                >
+                  <Plus size={17}/> Add another refill line
+                </button>
+              </section>
+
+              <section className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-100 text-emerald-700">
+                    <Boxes size={19}/>
+                  </span>
+                  <div>
+                    <h3 className="font-semibold text-slate-900">Payment</h3>
+                    <p className="text-sm text-slate-500">Select a payment method or split the amount.</p>
+                  </div>
+                </div>
+                <PaymentFields
+                  paymentMethod={refill.payment_method}
+                  onPaymentMethodChange={(value) => setRefill({...refill, payment_method: value})}
+                  transactionReference={refill.transaction_reference}
+                  onTransactionReferenceChange={(value) => setRefill({...refill, transaction_reference: value})}
+                  splitMode={refillSplitMode}
+                  onSplitModeChange={setRefillSplitMode}
+                  payments={refillPayments}
+                  onPaymentsChange={setRefillPayments}
+                  totalDue={refillAmountDue}
+                />
+              </section>
+            </div>
+
+            <aside className="space-y-4 lg:sticky lg:top-4">
+              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="bg-slate-900 px-5 py-4 text-white">
+                  <div className="flex items-center gap-2 text-sm font-medium text-slate-300">
+                    <ShoppingCart size={16}/> Order summary
+                  </div>
+                  <p className="mt-3 text-xs uppercase tracking-wider text-slate-400">Total due</p>
+                  <p className="mt-1 text-3xl font-bold tracking-tight">{money(refillAmountDue)}</p>
+                </div>
+                <div className="space-y-3 p-4">
+                  {[refill, ...additionalRefills].map((line, index) => {
+                    const suppliedBrand = brands.find((item) => String(item.id) === String(line.brand))?.name;
+                    const cylinderSize = sizes.find((item) => String(item.id) === String(line.size))?.name;
+                    const lineTotal = Number(line.refill_price || 0) * Number(line.quantity || 0);
+                    return (
+                      <div key={line.id || `summary-${index}`} className="flex items-start justify-between gap-3 text-sm">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-slate-800">
+                            {suppliedBrand || `Refill line ${index + 1}`}
+                            {cylinderSize ? ` · ${cylinderSize}` : ""}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            {line.quantity || 0} × {money(line.refill_price)}
+                          </p>
+                        </div>
+                        <span className="shrink-0 font-semibold text-slate-800">{money(lineTotal)}</span>
+                      </div>
+                    );
+                  })}
+                  <div className="space-y-2 border-t border-slate-100 pt-3 text-sm">
+                    <div className="flex justify-between text-slate-600">
+                      <span>Subtotal</span><span>{money(refillSubtotal)}</span>
+                    </div>
+                    {businessSettings?.tax_enabled && (
+                      <div className="flex justify-between text-slate-600">
+                        <span>Tax</span><span>{money(refillTaxAmount)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between border-t border-slate-100 pt-3 font-bold text-slate-900">
+                      <span>Amount to pay</span><span>{money(refillAmountDue)}</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+              <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-800">
+                Stock updates for every brand and cylinder size when the refill is recorded.
+              </div>
+              <button
+                type="submit"
+                className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-500/20"
+              >
+                <Flame size={18}/> Record gas refill
+              </button>
+            </aside>
           </form>
         </Card>
       )}
@@ -1010,7 +1222,26 @@ export default function Gas() {
             </Card>
           <Card title={`Refills · ${refills.length}`}>
             <Table headers={["Date", "Reference", "Cashier", "Location", "Brand", "Size", "Quantity", "Tax", "Payment method", "Amount", "Actions"]}>
-              {refills.map((item) => <tr key={item.id} className="border-t"><td>{dateTimeMillis(item.created_at)}</td><td>{item.reference}</td><td>{item.recorded_by_name || "—"}</td><td>{item.location_name}</td><td>{item.brand_name}</td><td>{item.size_name}</td><td>{item.quantity}</td><td>{money(item.tax_amount)}</td><td><PaymentMethodBadges transaction={item} /></td><td>{money(item.tax_included ? item.total_amount : Number(item.total_amount) + Number(item.tax_amount || 0))}</td><td><div className="flex items-center gap-2"><button type="button" onClick={() => setSelectedGasSale({ type: "REFILL", data: item })} className="inline-flex items-center gap-1 text-blue-700"><Eye size={14}/> View</button><button type="button" onClick={() => setReceiptSale(buildGasReceipt(item, "GAS REFILL"))} className="inline-flex items-center gap-1 text-slate-700"><Printer size={14}/> Print</button></div></td></tr>)}
+              {refills.map((item) => (
+                <tr key={item.id} className="border-t">
+                  <td>{dateTimeMillis(item.created_at)}</td>
+                  <td>{item.reference}</td>
+                  <td>{item.recorded_by_name || "—"}</td>
+                  <td>{item.location_name}</td>
+                  <td>{refillItemNames(item, "brand_name")}</td>
+                  <td>{refillItemNames(item, "size_name")}</td>
+                  <td>{item.total_quantity ?? item.quantity}</td>
+                  <td>{money(item.tax_amount)}</td>
+                  <td><PaymentMethodBadges transaction={item} /></td>
+                  <td>{money(item.tax_included ? item.total_amount : Number(item.total_amount) + Number(item.tax_amount || 0))}</td>
+                  <td>
+                    <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => setSelectedGasSale({ type: "REFILL", data: item })} className="inline-flex items-center gap-1 text-blue-700"><Eye size={14}/> View</button>
+                      <button type="button" onClick={() => setReceiptSale(buildGasReceipt(item, "GAS REFILL"))} className="inline-flex items-center gap-1 text-slate-700"><Printer size={14}/> Print</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
               {!refills.length && <tr><td colSpan="11" className="py-3 text-slate-500">No refills found</td></tr>}
             </Table>
           </Card>
@@ -1140,10 +1371,61 @@ export default function Gas() {
               <Detail label="Location" value={selectedGasSale.data.location_name || "—"} />
               <Detail label="Customer" value={selectedGasSale.data.customer_name || "Walk-in customer"} />
               <Detail label="Customer phone" value={selectedGasSale.data.customer_phone || "—"} />
-              <Detail label="Brand" value={selectedGasSale.data.brand_name || "—"} />
-              <Detail label="Customer cylinder brand" value={selectedGasSale.data.customer_brand_name || "—"} />
-              <Detail label="Size" value={selectedGasSale.data.size_name || "—"} />
-              <Detail label="Quantity" value={selectedGasSale.data.quantity ?? "—"} />
+              <Detail
+                label="Brand"
+                value={selectedGasSale.type === "REFILL"
+                  ? refillItemNames(selectedGasSale.data, "brand_name")
+                  : selectedGasSale.data.brand_name || "—"}
+              />
+              <Detail
+                label="Customer cylinder brand"
+                value={selectedGasSale.type === "REFILL"
+                  ? refillItemNames(selectedGasSale.data, "customer_brand_name")
+                  : selectedGasSale.data.customer_brand_name || "—"}
+              />
+              <Detail
+                label="Size"
+                value={selectedGasSale.type === "REFILL"
+                  ? refillItemNames(selectedGasSale.data, "size_name")
+                  : selectedGasSale.data.size_name || "—"}
+              />
+              <Detail
+                label="Quantity"
+                value={selectedGasSale.type === "REFILL"
+                  ? selectedGasSale.data.total_quantity ?? selectedGasSale.data.quantity ?? "—"
+                  : selectedGasSale.data.quantity ?? "—"}
+              />
+              {selectedGasSale.type === "REFILL" && (
+                <div className="sm:col-span-2">
+                  <h3 className="mb-2 text-sm font-semibold text-slate-800">Refill lines</h3>
+                  <div className="overflow-x-auto rounded-lg border">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="p-2">Supplied brand</th>
+                          <th className="p-2">Returned brand</th>
+                          <th className="p-2">Size</th>
+                          <th className="p-2">Qty</th>
+                          <th className="p-2">Unit price</th>
+                          <th className="p-2">Line total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {(selectedGasSale.data.items || []).map((item, index) => (
+                          <tr key={item.id || `${item.brand}-${item.size}-${index}`}>
+                            <td className="p-2">{item.brand_name}</td>
+                            <td className="p-2">{item.customer_brand_name}</td>
+                            <td className="p-2">{item.size_name}</td>
+                            <td className="p-2">{item.quantity}</td>
+                            <td className="p-2">{money(item.refill_price)}</td>
+                            <td className="p-2">{money(item.total_amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
               {selectedGasSale.type === "CYLINDER SALE" && (
                 <>
                   <Detail label="Cylinder status" value={selectedGasSale.data.status || "—"} />

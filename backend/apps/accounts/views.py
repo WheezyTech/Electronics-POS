@@ -2,6 +2,7 @@
 from datetime import timedelta
 import logging
 import secrets
+import uuid
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -10,18 +11,19 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
+from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
-from .serializers import CustomTokenObtainPairSerializer
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import AuthenticationFailed, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from django.utils import timezone
+from django.db.models import Count
 
 from .serializers import (
     CustomTokenObtainPairSerializer,
@@ -30,6 +32,7 @@ from .serializers import (
     OfflineAuthorizationSerializer,
     UserManagementSerializer,
     MyProfileSerializer,
+    LoginMfaVerifySerializer,
 )
 
 from .permissions import IsAdministrator, IsStoreManager
@@ -41,7 +44,10 @@ from .email_tokens import (
 from .models import (
     AccountVerificationAudit,
     Device,
+    LoginChallenge,
     OfflineAuthorization,
+    SecurityEvent,
+    UserSession,
 )
 from .phone_verification import (
     PHONE_MAX_ATTEMPTS,
@@ -52,6 +58,13 @@ from .phone_verification import (
     normalize_kenyan_phone,
     send_phone_otp_sms,
 )
+from .security import (
+    clear_login_failures,
+    login_is_blocked,
+    record_login_failure,
+    record_security_event,
+    request_ip,
+)
 
 
 User = get_user_model()
@@ -59,10 +72,214 @@ logger = logging.getLogger(__name__)
 
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
+
+    def post(self, request, *args, **kwargs):
+        payload = request.data if isinstance(request.data, dict) else {}
+        username = str(payload.get("username", "")).strip()
+        request.security_username = username[:150]
+        ip_address = request_ip(request)
+        if login_is_blocked(username, ip_address):
+            return Response(
+                {"detail": "Too many failed sign-in attempts. Try again in 15 minutes."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        try:
+            response = super().post(request, *args, **kwargs)
+        except (AuthenticationFailed, ValidationError):
+            record_login_failure(username, ip_address)
+            raise
+        if response.status_code == status.HTTP_200_OK:
+            clear_login_failures(username, ip_address)
+        else:
+            record_login_failure(username, ip_address)
+        return response
+
+
+class LoginMfaVerifyView(APIView):
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login_mfa"
+
+    def post(self, request):
+        payload = request.data if isinstance(request.data, dict) else {}
+        try:
+            challenge_id = uuid.UUID(str(payload.get("challenge_id", "")))
+        except (TypeError, ValueError):
+            challenge_id = None
+        if challenge_id:
+            challenge = LoginChallenge.objects.filter(pk=challenge_id).select_related(
+                "user"
+            ).first()
+            if challenge:
+                request.security_username = challenge.user.username
+        serializer = LoginMfaVerifySerializer(
+            data=request.data,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        return Response(serializer.validated_data)
 
 
 class DeviceTokenRefreshView(TokenRefreshView):
     serializer_class = DeviceTokenRefreshSerializer
+
+
+def revoke_user_session(session, *, revoked_at=None):
+    session.revoked_at = revoked_at or timezone.now()
+    session.save(update_fields=["revoked_at"])
+    try:
+        from rest_framework_simplejwt.token_blacklist.models import (
+            BlacklistedToken,
+            OutstandingToken,
+        )
+
+        outstanding = OutstandingToken.objects.get(jti=session.refresh_jti)
+        BlacklistedToken.objects.get_or_create(token=outstanding)
+    except OutstandingToken.DoesNotExist:
+        pass
+
+
+class UserSessionView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        current_id = str(request.auth.get("session_id", ""))
+        sessions = UserSession.objects.filter(user=request.user).select_related(
+            "device"
+        )[:100]
+        return Response([
+            {
+                "id": str(session.id),
+                "device_name": session.device.name,
+                "device_platform": session.device.platform,
+                "created_at": session.created_at,
+                "last_seen_at": session.last_seen_at,
+                "expires_at": session.expires_at,
+                "ip_address": session.ip_address,
+                "is_active": session.is_active,
+                "is_current": str(session.id) == current_id,
+                "revoked_at": session.revoked_at,
+            }
+            for session in sessions
+        ])
+
+    def post(self, request, session_id=None):
+        action_name = request.data.get("action", "revoke")
+        current_id = str(request.auth.get("session_id", ""))
+        if action_name == "revoke-others":
+            sessions = UserSession.objects.filter(
+                user=request.user,
+                revoked_at__isnull=True,
+            ).exclude(pk=current_id)
+            revoked_count = sessions.count()
+            for session in sessions:
+                revoke_user_session(session)
+            record_security_event(
+                event_type="SESSIONS_REVOKED",
+                request=request,
+                user=request.user,
+                severity=SecurityEvent.Severity.WARNING,
+                details={"count": revoked_count},
+            )
+            return Response({"detail": "Other sessions have been revoked."})
+
+        try:
+            session = UserSession.objects.get(
+                pk=session_id,
+                user=request.user,
+                revoked_at__isnull=True,
+            )
+        except UserSession.DoesNotExist:
+            raise ValidationError("Session was not found or is already revoked.")
+        revoke_user_session(session)
+        record_security_event(
+            event_type="SESSION_REVOKED",
+            request=request,
+            user=request.user,
+            severity=SecurityEvent.Severity.WARNING,
+            details={"session_id": str(session.id)},
+        )
+        return Response({"detail": "Session revoked."})
+
+
+class UserSessionLogoutView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        session_id = request.auth.get("session_id")
+        try:
+            session = UserSession.objects.get(
+                pk=session_id,
+                user=request.user,
+                revoked_at__isnull=True,
+            )
+        except UserSession.DoesNotExist:
+            return Response({"detail": "Session is already inactive."})
+        revoke_user_session(session)
+        record_security_event(
+            event_type="LOGOUT",
+            request=request,
+            user=request.user,
+            details={"session_id": str(session.id)},
+        )
+        return Response({"detail": "Signed out successfully."})
+
+
+class SecurityEventsView(APIView):
+    permission_classes = [IsAdministrator]
+
+    def get(self, request):
+        day_ago = timezone.now() - timedelta(days=1)
+        week_ago = timezone.now() - timedelta(days=7)
+        recent = SecurityEvent.objects.filter(created_at__gte=week_ago)
+        events = recent.select_related("user")[:200]
+        failed_logins = SecurityEvent.objects.filter(
+            event_type="LOGIN_FAILED",
+            created_at__gte=day_ago,
+        ).count()
+        denied_requests = SecurityEvent.objects.filter(
+            event_type="ACCESS_DENIED",
+            created_at__gte=day_ago,
+        ).count()
+        suspicious_ips = list(
+            SecurityEvent.objects.filter(
+                event_type__in=["LOGIN_FAILED", "ACCESS_DENIED"],
+                created_at__gte=day_ago,
+                ip_address__isnull=False,
+            )
+            .values("ip_address")
+            .annotate(event_count=Count("id"))
+            .filter(event_count__gte=5)
+            .order_by("-event_count")[:20]
+        )
+        return Response({
+            "summary": {
+                "events_24h": SecurityEvent.objects.filter(
+                    created_at__gte=day_ago
+                ).count(),
+                "failed_logins_24h": failed_logins,
+                "access_denied_24h": denied_requests,
+                "suspicious_ips": suspicious_ips,
+            },
+            "events": [
+                {
+                    "id": event.id,
+                    "event_type": event.event_type,
+                    "severity": event.severity,
+                    "username": event.username,
+                    "ip_address": event.ip_address,
+                    "path": event.path,
+                    "method": event.method,
+                    "status_code": event.status_code,
+                    "created_at": event.created_at,
+                    "details": event.details,
+                }
+                for event in events
+            ],
+        })
 
 
 class EmailAddressSerializer(serializers.Serializer):
@@ -493,6 +710,15 @@ class PasswordResetConfirmView(APIView):
 
         user.set_password(password)
         user.save(update_fields=["password"])
+        LoginChallenge.objects.filter(
+            user=user,
+            consumed_at__isnull=True,
+        ).update(consumed_at=timezone.now())
+        for session in UserSession.objects.filter(
+            user=user,
+            revoked_at__isnull=True,
+        ):
+            revoke_user_session(session)
         return Response({"detail": "Password reset successfully."})
 
 
@@ -525,6 +751,11 @@ class DeviceViewSet(viewsets.ModelViewSet):
                 "deactivated_at",
                 "deactivated_by",
             ])
+            for session in UserSession.objects.filter(
+                device=device,
+                revoked_at__isnull=True,
+            ):
+                revoke_user_session(session)
 
         return Response({
             "message": "Device deactivated successfully.",
@@ -609,6 +840,17 @@ class UserManagementViewSet(viewsets.ModelViewSet):
                 User.Role.AUDITOR,
             ])
         return queryset
+
+    def perform_update(self, serializer):
+        password_changed = "password" in serializer.validated_data
+        was_active = serializer.instance.is_active
+        user = serializer.save()
+        if password_changed or (was_active and not user.is_active):
+            for session in UserSession.objects.filter(
+                user=user,
+                revoked_at__isnull=True,
+            ):
+                revoke_user_session(session)
 
     @action(
         detail=True,
@@ -785,6 +1027,11 @@ class UserManagementViewSet(viewsets.ModelViewSet):
 
         user.is_active = False
         user.save(update_fields=['is_active'])
+        for session in UserSession.objects.filter(
+            user=user,
+            revoked_at__isnull=True,
+        ):
+            revoke_user_session(session)
 
         return Response({
             'message': 'User account deactivated successfully.'

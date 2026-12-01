@@ -1,7 +1,11 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import api from "../api/axios";
-import { getDeviceIdentity } from "../api/deviceIdentity";
+import {
+  createLoginDeviceProof,
+  createMfaDeviceProof,
+  getDeviceIdentity,
+} from "../api/deviceIdentity";
 import {
   checkCashierPin,
   hasCashierPin,
@@ -128,11 +132,14 @@ export function AuthProvider({ children }) {
   }, [user]);
 
   const login = async (username, password) => {
+    const deviceProof = await createLoginDeviceProof(username);
     const response = await api.post("/auth/login/", {
-      username,
+      username: username.trim(),
       password,
-      ...getDeviceIdentity(),
-    });
+      ...deviceProof,
+    }, { skipAuth: true, skipDeviceProof: true });
+
+    if (response.data.mfa_required) return response.data;
 
     const access = response.data.access;
     const refresh = response.data.refresh;
@@ -159,7 +166,47 @@ export function AuthProvider({ children }) {
     return response.data;
   };
 
-  const logout = () => {
+  const completeMfa = async (challengeId, otp) => {
+    const proof = await createMfaDeviceProof();
+    const response = await api.post("/auth/mfa/verify/", {
+      challenge_id: challengeId,
+      otp,
+      device_timestamp: proof.device_timestamp,
+      device_nonce: proof.device_nonce,
+      device_proof: proof.device_proof,
+    }, {
+      skipAuth: true,
+      skipDeviceProof: true,
+      headers: proof.headers,
+    });
+    const { access, refresh } = response.data;
+    if (!access || !refresh) {
+      throw new Error("Verification response did not contain JWT tokens.");
+    }
+    localStorage.setItem("access_token", access);
+    localStorage.setItem("refresh_token", refresh);
+    const userProfile = {
+      ...response.data.user,
+      offline_authorizations: response.data.offline_authorizations || [],
+    };
+    localStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(userProfile));
+    setUser(userProfile);
+    setPinConfigured(
+      ["CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"].includes(userProfile.role) && hasCashierPin(userProfile.id)
+    );
+    setIsLocked(false);
+    setIsOffline(false);
+    return response.data;
+  };
+
+  const logout = async () => {
+    try {
+      if (localStorage.getItem("access_token")) {
+        await api.post("/auth/logout/");
+      }
+    } catch (error) {
+      console.error("Server-side session revocation could not be completed.", error);
+    } finally {
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
     localStorage.removeItem(CACHED_PROFILE_KEY);
@@ -167,6 +214,7 @@ export function AuthProvider({ children }) {
     setIsLocked(false);
     setPinConfigured(false);
     window.location.href = "/login";
+    }
   };
 
   const configureCashierPin = async (pin) => {
@@ -219,6 +267,7 @@ export function AuthProvider({ children }) {
       isLocked,
       pinConfigured,
       login,
+      completeMfa,
       logout,
       configureCashierPin,
       lockSession,

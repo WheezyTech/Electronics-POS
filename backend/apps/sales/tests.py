@@ -637,7 +637,7 @@ class OfflineSaleAuthorizationTests(APITestCase):
     def authenticate_device(self, sync_id):
         token = AccessToken.for_user(self.cashier)
         token["device_sync_id"] = str(sync_id)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.client.force_authenticate(user=self.cashier, token=token)
 
     def sync_sale(self, *, grant=None, occurred_at=None):
         return self.client.post(
@@ -691,7 +691,7 @@ class OfflineSaleAuthorizationTests(APITestCase):
         )
         token = AccessToken.for_user(other_cashier)
         token["device_sync_id"] = str(self.device.sync_id)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.client.force_authenticate(user=other_cashier, token=token)
 
         response = self.sync_sale()
 

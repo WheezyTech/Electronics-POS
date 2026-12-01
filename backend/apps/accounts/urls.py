@@ -15,6 +15,10 @@ from .views import (
     UserManagementViewSet,
     PhoneVerificationSendView,
     PhoneVerificationVerifyView,
+    LoginMfaVerifyView,
+    SecurityEventsView,
+    UserSessionView,
+    UserSessionLogoutView,
 )
 
 
@@ -39,6 +43,15 @@ router.register(
 
 urlpatterns = [
     path('login/', CustomTokenObtainPairView.as_view(), name='login'),
+    path('mfa/verify/', LoginMfaVerifyView.as_view(), name='mfa-verify'),
+    path('logout/', UserSessionLogoutView.as_view(), name='logout'),
+    path('sessions/', UserSessionView.as_view(), name='sessions'),
+    path(
+        'sessions/<uuid:session_id>/revoke/',
+        UserSessionView.as_view(),
+        name='session-revoke',
+    ),
+    path('security/events/', SecurityEventsView.as_view(), name='security-events'),
 
     path('refresh/', DeviceTokenRefreshView.as_view(), name='token_refresh'),
     path(

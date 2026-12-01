@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import F, Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -13,7 +13,7 @@ from rest_framework.views import APIView
 
 from .models import (
     GasBrand, GasCylinderSize, GasCylinder, GasStock, GasStockMovement,
-    GasRefill, GasExchange, GasPurchase, CylinderDeposit, GasPayment,
+    GasRefill, GasRefillItem, GasExchange, GasPurchase, CylinderDeposit, GasPayment,
     GasAccessory, GasAccessoryStock, GasAccessoryStockMovement,
     GasAccessorySale, GasAccessorySaleItem, GasCylinderSaleAccessory,
     NewCylinderSale, NewCylinderSaleAccessory,
@@ -542,7 +542,12 @@ class DepositViewSet(viewsets.ModelViewSet):
 class RefillViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = GasRefill.objects.select_related(
         "location", "brand", "customer_brand", "size"
-    ).prefetch_related("payments")
+    ).prefetch_related(
+        "payments",
+        "items__brand",
+        "items__customer_brand",
+        "items__size",
+    )
     serializer_class = GasRefillSerializer
     permission_classes = [IsAuthenticated, GasTransactionPermission]
 
@@ -558,10 +563,20 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
             }
         ):
             queryset = queryset.filter(recorded_by=user)
-        for field in ("location", "brand", "size"):
+        for field in ("location",):
             value = self.request.query_params.get(field)
             if value:
                 queryset = queryset.filter(**{f"{field}_id": value})
+        brand_id = self.request.query_params.get("brand")
+        if brand_id:
+            queryset = queryset.filter(
+                Q(brand_id=brand_id) | Q(items__brand_id=brand_id)
+            ).distinct()
+        size_id = self.request.query_params.get("size")
+        if size_id:
+            queryset = queryset.filter(
+                Q(size_id=size_id) | Q(items__size_id=size_id)
+            ).distinct()
         date_from = self.request.query_params.get("date_from")
         date_to = self.request.query_params.get("date_to")
         if date_from:
@@ -576,35 +591,77 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
         data = request.data
         try:
             location_id = data["location"]
-            brand_id = data["brand"]
-            size_id = data["size"]
-            quantity = int(data.get("quantity", 1))
-            refill_price = Decimal(str(data["refill_price"]))
-        except (KeyError, ValueError, ArithmeticError):
-            raise ValidationError("Location, brand, size, quantity and refill price are required.")
-        if quantity < 1 or refill_price < 0:
-            raise ValidationError("Quantity and refill price must be valid.")
-        from apps.inventory.models import StockLocation
+        except (KeyError, TypeError):
+            raise ValidationError({"location": "Select a stock location."})
+
+        raw_items = data.get("items")
+        if raw_items is None:
+            raw_items = [data]
+        if not isinstance(raw_items, list) or not raw_items:
+            raise ValidationError({"items": "Add at least one refill line."})
+
         try:
             location = StockLocation.objects.get(pk=location_id, is_active=True)
-        except StockLocation.DoesNotExist:
+        except (StockLocation.DoesNotExist, ValueError, TypeError):
             raise ValidationError("The selected location is invalid or inactive.")
-        try:
-            brand = GasBrand.objects.get(pk=brand_id, is_active=True)
-        except GasBrand.DoesNotExist:
-            raise ValidationError("The selected full-cylinder brand is invalid or inactive.")
-        try:
-            customer_brand = GasBrand.objects.get(
-                pk=data.get("customer_brand", brand_id),
-                is_active=True,
-            )
-        except GasBrand.DoesNotExist:
-            raise ValidationError("The selected customer cylinder brand is invalid or inactive.")
-        try:
-            size = GasCylinderSize.objects.get(pk=size_id, is_active=True)
-        except GasCylinderSize.DoesNotExist:
-            raise ValidationError("The selected cylinder size is invalid or inactive.")
-        total = refill_price * quantity
+
+        refill_lines = []
+        for index, item in enumerate(raw_items):
+            if not isinstance(item, dict):
+                raise ValidationError({
+                    "items": f"Refill line {index + 1} must be an object."
+                })
+            try:
+                brand = GasBrand.objects.get(
+                    pk=item["brand"],
+                    is_active=True,
+                )
+                customer_brand = GasBrand.objects.get(
+                    pk=item.get("customer_brand") or item["brand"],
+                    is_active=True,
+                )
+                size = GasCylinderSize.objects.get(
+                    pk=item["size"],
+                    is_active=True,
+                )
+                quantity = int(item.get("quantity", 1))
+                refill_price = Decimal(str(item["refill_price"]))
+            except (KeyError, ValueError, TypeError, ArithmeticError):
+                raise ValidationError({
+                    "items": f"Refill line {index + 1} has invalid brand, size, quantity or price."
+                })
+            except GasBrand.DoesNotExist:
+                raise ValidationError({
+                    "items": f"Refill line {index + 1} has an inactive or invalid brand."
+                })
+            except GasCylinderSize.DoesNotExist:
+                raise ValidationError({
+                    "items": f"Refill line {index + 1} has an inactive or invalid size."
+                })
+            if quantity < 1 or not refill_price.is_finite() or refill_price < 0:
+                raise ValidationError({
+                    "items": f"Refill line {index + 1} must have a positive quantity and valid price."
+                })
+            try:
+                refill_price = refill_price.quantize(Decimal("0.01"))
+            except InvalidOperation:
+                raise ValidationError({
+                    "items": f"Refill line {index + 1} has an invalid price."
+                })
+            refill_lines.append({
+                "brand": brand,
+                "customer_brand": customer_brand,
+                "size": size,
+                "quantity": quantity,
+                "refill_price": refill_price,
+                "total_amount": refill_price * quantity,
+            })
+
+        primary_line = refill_lines[0]
+        total = sum(
+            (line["total_amount"] for line in refill_lines),
+            Decimal("0.00"),
+        )
         tax_rate, tax_amount, tax_included = get_transaction_tax(total)
         amount_due = total if tax_included else total + tax_amount
         payments = validate_gas_payments(data, amount_due)
@@ -616,14 +673,14 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
         refill = GasRefill.objects.create(
             reference=tx_reference,
             location=location,
-            brand=brand,
-            customer_brand=customer_brand,
-            size=size,
+            brand=primary_line["brand"],
+            customer_brand=primary_line["customer_brand"],
+            size=primary_line["size"],
             customer_name=data.get("customer_name", ""),
             customer_phone=data.get("customer_phone", ""),
-            quantity=quantity,
+            quantity=primary_line["quantity"],
             standard_option=data.get("standard_option", ""),
-            refill_price=refill_price,
+            refill_price=primary_line["refill_price"],
             total_amount=total,
             tax_rate=tax_rate,
             tax_amount=tax_amount,
@@ -632,13 +689,32 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
             transaction_reference=transaction_reference,
             recorded_by=request.user,
         )
+        GasRefillItem.objects.bulk_create([
+            GasRefillItem(gas_refill=refill, **line)
+            for line in refill_lines
+        ])
         save_gas_payments(refill, payments, request.user)
-        change_gas_stock(location=location, brand=brand, size=size, cylinder_status="FULL",
-                         quantity_delta=-quantity, movement_type=GasStockMovement.MovementType.REFILL_ISSUE,
-                         performed_by=request.user, reference_value=tx_reference)
-        change_gas_stock(location=location, brand=customer_brand, size=size, cylinder_status="EMPTY",
-                         quantity_delta=quantity, movement_type=GasStockMovement.MovementType.REFILL_RETURN,
-                         performed_by=request.user, reference_value=tx_reference)
+        for line in refill_lines:
+            change_gas_stock(
+                location=location,
+                brand=line["brand"],
+                size=line["size"],
+                cylinder_status="FULL",
+                quantity_delta=-line["quantity"],
+                movement_type=GasStockMovement.MovementType.REFILL_ISSUE,
+                performed_by=request.user,
+                reference_value=tx_reference,
+            )
+            change_gas_stock(
+                location=location,
+                brand=line["customer_brand"],
+                size=line["size"],
+                cylinder_status="EMPTY",
+                quantity_delta=line["quantity"],
+                movement_type=GasStockMovement.MovementType.REFILL_RETURN,
+                performed_by=request.user,
+                reference_value=tx_reference,
+            )
         return Response(GasRefillSerializer(refill).data, status=status.HTTP_201_CREATED)
 
 

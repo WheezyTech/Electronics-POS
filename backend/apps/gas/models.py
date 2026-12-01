@@ -282,6 +282,27 @@ class GasRefill(models.Model):
         ordering = ["-created_at"]
 
 
+class GasRefillItem(models.Model):
+    gas_refill = models.ForeignKey(
+        GasRefill,
+        on_delete=models.CASCADE,
+        related_name="items",
+    )
+    brand = models.ForeignKey(GasBrand, on_delete=models.PROTECT)
+    customer_brand = models.ForeignKey(
+        GasBrand,
+        on_delete=models.PROTECT,
+        related_name="refill_items_as_customer_cylinder",
+    )
+    size = models.ForeignKey(GasCylinderSize, on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField()
+    refill_price = models.DecimalField(max_digits=12, decimal_places=2)
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        ordering = ["id"]
+
+
 class GasExchange(models.Model):
     reference = models.CharField(max_length=50, unique=True)
     location = models.ForeignKey(StockLocation, on_delete=models.PROTECT)

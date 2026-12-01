@@ -18,6 +18,7 @@ import {
   Flame,
   Download,
   MessageCircle,
+  Monitor,
 } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
@@ -42,6 +43,8 @@ const navigation = [
   { name: "Cashier PIN", path: "/cashier-pin", icon: LockKeyhole, roles: ["CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
   { name: "Configuration", path: "/configuration", icon: Settings, roles: ["ADMINISTRATOR"] },
   { name: "Offline Access", path: "/offline-access", icon: ShieldCheck, roles: ["ADMINISTRATOR"] },
+  { name: "Security", path: "/security", icon: ShieldCheck, roles: ["ADMINISTRATOR"] },
+  { name: "Your Sessions", path: "/sessions", icon: Monitor, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR", "ACCOUNTANT", "AUDITOR"] },
 ];
 
 export default function Sidebar({ mobileOpen = false, onMobileClose = () => {} }) {

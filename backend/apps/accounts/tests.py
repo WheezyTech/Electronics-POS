@@ -1,4 +1,6 @@
 import json
+import base64
+import time
 import uuid
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
@@ -7,16 +9,18 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.contrib.auth.tokens import default_token_generator
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 from .serializers import CustomTokenObtainPairSerializer
-from .models import Device, OfflineAuthorization
+from .models import Device, LoginRateLimit, OfflineAuthorization, UserSession
 from .email_tokens import email_verification_token, send_password_reset
 from .phone_verification import (
     normalize_kenyan_phone,
@@ -24,6 +28,57 @@ from .phone_verification import (
 )
 
 User = get_user_model()
+
+
+def _b64url(value):
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+
+def _device_login_data(user, password, sync_id, name, platform, private_key):
+    timestamp = str(int(time.time()))
+    nonce = str(uuid.uuid4())
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.DER,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    canonical = (
+        f"LOGIN\n{user.username}\n{sync_id}\n"
+        f"{timestamp}\n{nonce}"
+    )
+    der_signature = private_key.sign(
+        canonical.encode("utf-8"),
+        ec.ECDSA(hashes.SHA256()),
+    )
+    r, s = utils.decode_dss_signature(der_signature)
+    signature = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    return {
+        "username": user.username,
+        "password": password,
+        "device_sync_id": str(sync_id),
+        "device_name": name,
+        "device_platform": platform,
+        "device_public_key": _b64url(public_key),
+        "device_timestamp": timestamp,
+        "device_nonce": nonce,
+        "device_proof": _b64url(signature),
+    }
+
+
+def _device_request_headers(private_key, method, path):
+    timestamp = str(int(time.time()))
+    nonce = str(uuid.uuid4())
+    canonical = f"{method.upper()}\n{path}\n{timestamp}\n{nonce}"
+    der_signature = private_key.sign(
+        canonical.encode("utf-8"),
+        ec.ECDSA(hashes.SHA256()),
+    )
+    r, s = utils.decode_dss_signature(der_signature)
+    signature = _b64url(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+    return {
+        "HTTP_X_DEVICE_TIMESTAMP": timestamp,
+        "HTTP_X_DEVICE_NONCE": nonce,
+        "HTTP_X_DEVICE_PROOF": signature,
+    }
 
 
 @override_settings(STORAGES={
@@ -68,18 +123,23 @@ class CustomTokenObtainPairSerializerTests(TestCase):
             role=User.Role.CASHIER,
         )
         self.device_sync_id = uuid.uuid4()
-        self.device_fields = {
-            "device_sync_id": str(self.device_sync_id),
-            "device_name": "Test device",
-            "device_platform": Device.Platform.DESKTOP,
-        }
+        self.private_key = ec.generate_private_key(ec.SECP256R1())
+        self.device_fields = _device_login_data(
+            self.user,
+            "SecurePassword123!",
+            self.device_sync_id,
+            "Test device",
+            Device.Platform.DESKTOP,
+            self.private_key,
+        )
+        self.request = RequestFactory().post("/", REMOTE_ADDR="127.0.0.1")
 
     def test_authenticates_with_username(self):
         serializer = CustomTokenObtainPairSerializer(data={
             "username": "cashier",
             "password": "SecurePassword123!",
             **self.device_fields,
-        })
+        }, context={"request": self.request})
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(
@@ -91,10 +151,7 @@ class CustomTokenObtainPairSerializerTests(TestCase):
             access["device_sync_id"],
             str(self.device_sync_id),
         )
-        self.assertEqual(
-            access["exp"] - access["iat"],
-            timedelta(hours=12).total_seconds(),
-        )
+        self.assertIn(access["exp"] - access["iat"], (899, 900))
         self.assertEqual(
             serializer.validated_data["device"]["sync_id"],
             str(self.device_sync_id),
@@ -104,8 +161,12 @@ class CustomTokenObtainPairSerializerTests(TestCase):
         serializer = CustomTokenObtainPairSerializer(data={
             "email": "cashier@example.com",
             "password": "SecurePassword123!",
-            **self.device_fields,
-        })
+            **{
+                key: value
+                for key, value in self.device_fields.items()
+                if key != "username"
+            },
+        }, context={"request": self.request})
 
         self.assertFalse(serializer.is_valid())
         self.assertIn("username", serializer.errors)
@@ -124,7 +185,7 @@ class CustomTokenObtainPairSerializerTests(TestCase):
         })
 
         self.assertFalse(serializer.is_valid())
-        self.assertIn("device_sync_id", serializer.errors)
+        self.assertIn("non_field_errors", serializer.errors)
 
 
 class AdministratorModelPermissionTests(TestCase):
@@ -749,18 +810,22 @@ class DeviceAuthenticationTests(TestCase):
             role=User.Role.CASHIER,
         )
         self.device_sync_id = uuid.uuid4()
-        self.login_data = {
-            "username": self.cashier.username,
-            "password": "Secure-bound-cashier-password-928!",
-            "device_sync_id": str(self.device_sync_id),
-            "device_name": "Bound desktop",
-            "device_platform": Device.Platform.DESKTOP,
-        }
+        self.private_key = ec.generate_private_key(ec.SECP256R1())
+
+    def login_data(self):
+        return _device_login_data(
+            self.cashier,
+            "Secure-bound-cashier-password-928!",
+            self.device_sync_id,
+            "Bound desktop",
+            Device.Platform.DESKTOP,
+            self.private_key,
+        )
 
     def test_device_deactivation_rejects_access_refresh_and_new_login(self):
         login_response = self.client.post(
             reverse("login"),
-            self.login_data,
+            self.login_data(),
         )
         self.assertEqual(login_response.status_code, 200)
 
@@ -779,7 +844,12 @@ class DeviceAuthenticationTests(TestCase):
         self.assertEqual(response.status_code, 200)
 
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {login_response.data['access']}"
+            HTTP_AUTHORIZATION=f"Bearer {login_response.data['access']}",
+            **_device_request_headers(
+                self.private_key,
+                "GET",
+                reverse("users-me"),
+            ),
         )
         response = self.client.get(reverse("users-me"))
         self.assertEqual(response.status_code, 401)
@@ -787,12 +857,17 @@ class DeviceAuthenticationTests(TestCase):
         response = self.client.post(
             reverse("token_refresh"),
             {"refresh": login_response.data["refresh"]},
+            **_device_request_headers(
+                self.private_key,
+                "POST",
+                reverse("token_refresh"),
+            ),
         )
         self.assertEqual(response.status_code, 400)
 
-        response = self.client.post(reverse("login"), self.login_data)
+        response = self.client.post(reverse("login"), self.login_data())
         self.assertEqual(response.status_code, 400)
-        self.assertIn("device_sync_id", response.data)
+        self.assertIn("non_field_errors", response.data)
 
     def test_rejects_legacy_unbound_access_tokens(self):
         token = RefreshToken.for_user(self.cashier).access_token
@@ -801,6 +876,176 @@ class DeviceAuthenticationTests(TestCase):
         response = self.client.get(reverse("users-me"))
 
         self.assertEqual(response.status_code, 401)
+
+    def test_authenticated_requests_require_fresh_device_signatures(self):
+        response = self.client.post(reverse("login"), self.login_data())
+        self.assertEqual(response.status_code, 200)
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {response.data['access']}"
+        )
+
+        unsigned_response = self.client.get(reverse("users-me"))
+        self.assertEqual(unsigned_response.status_code, 401)
+
+        headers = _device_request_headers(
+            self.private_key,
+            "GET",
+            reverse("users-me"),
+        )
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {response.data['access']}",
+            **headers,
+        )
+        signed_response = self.client.get(reverse("users-me"))
+        self.assertEqual(signed_response.status_code, 200)
+        replay_response = self.client.get(reverse("users-me"))
+        self.assertEqual(replay_response.status_code, 401)
+
+    def test_logout_revokes_the_server_session(self):
+        response = self.client.post(reverse("login"), self.login_data())
+        session_id = response.data["session_id"]
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {response.data['access']}",
+            **_device_request_headers(
+                self.private_key,
+                "POST",
+                reverse("logout"),
+            ),
+        )
+
+        logout_response = self.client.post(reverse("logout"))
+
+        self.assertEqual(logout_response.status_code, 200)
+        session = UserSession.objects.get(pk=session_id)
+        self.assertIsNotNone(session.revoked_at)
+
+    def test_refresh_rotates_the_session_token_and_requires_device_proof(self):
+        response = self.client.post(reverse("login"), self.login_data())
+        session_id = response.data["session_id"]
+        refresh_path = reverse("token_refresh")
+        proof_headers = _device_request_headers(
+            self.private_key,
+            "POST",
+            refresh_path,
+        )
+        refresh_response = self.client.post(
+            refresh_path,
+            {"refresh": response.data["refresh"]},
+            format="json",
+            **proof_headers,
+        )
+
+        self.assertEqual(refresh_response.status_code, 200, refresh_response.data)
+        rotated = RefreshToken(refresh_response.data["refresh"])
+        session = UserSession.objects.get(pk=session_id)
+        self.assertEqual(session.refresh_jti, rotated["jti"])
+
+class LoginMfaTests(TestCase):
+    @patch("apps.accounts.serializers.send_login_mfa_code")
+    def test_privileged_login_requires_email_code_and_device_proof(
+        self,
+        send_code,
+    ):
+        admin = User.objects.create_user(
+            username="mfa-admin",
+            email="mfa-admin@example.com",
+            password="Secure-mfa-admin-password-928!",
+            role=User.Role.ADMINISTRATOR,
+            email_verified=True,
+        )
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        sync_id = uuid.uuid4()
+        client = APIClient()
+
+        login_response = client.post(
+            reverse("login"),
+            _device_login_data(
+                admin,
+                "Secure-mfa-admin-password-928!",
+                sync_id,
+                "MFA test device",
+                Device.Platform.DESKTOP,
+                private_key,
+            ),
+            format="json",
+        )
+
+        self.assertEqual(login_response.status_code, 200)
+        self.assertTrue(login_response.data["mfa_required"])
+        send_code.assert_called_once()
+        otp = send_code.call_args.args[1]
+        request_headers = _device_request_headers(
+            private_key,
+            "POST",
+            reverse("mfa-verify"),
+        )
+        mfa_response = client.post(
+            reverse("mfa-verify"),
+            {
+                "challenge_id": login_response.data["challenge_id"],
+                "otp": otp,
+                "device_timestamp": request_headers["HTTP_X_DEVICE_TIMESTAMP"],
+                "device_nonce": request_headers["HTTP_X_DEVICE_NONCE"],
+                "device_proof": request_headers["HTTP_X_DEVICE_PROOF"],
+            },
+            format="json",
+            **request_headers,
+        )
+
+        self.assertEqual(mfa_response.status_code, 200, mfa_response.data)
+        self.assertIn("session_id", mfa_response.data)
+
+
+class LoginRateLimitTests(TestCase):
+    def test_repeated_bad_passwords_are_temporarily_blocked(self):
+        cashier = User.objects.create_user(
+            username="rate-limited-cashier",
+            email="rate-limited-cashier@example.com",
+            password="Secure-rate-limited-password-928!",
+            role=User.Role.CASHIER,
+        )
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        sync_id = uuid.uuid4()
+        client = APIClient()
+
+        for _ in range(5):
+            response = client.post(
+                reverse("login"),
+                _device_login_data(
+                    cashier,
+                    "incorrect-password",
+                    sync_id,
+                    "Rate limit test device",
+                    Device.Platform.DESKTOP,
+                    private_key,
+                ),
+                format="json",
+            )
+            self.assertEqual(response.status_code, 401)
+
+        limits = list(
+            LoginRateLimit.objects.values_list("attempts", "blocked_until")
+        )
+        self.assertEqual(len(limits), 2)
+        self.assertTrue(
+            any(
+                attempts == 5 and blocked_until
+                for attempts, blocked_until in limits
+            )
+        )
+        blocked_response = client.post(
+            reverse("login"),
+            _device_login_data(
+                cashier,
+                "Secure-rate-limited-password-928!",
+                sync_id,
+                "Rate limit test device",
+                Device.Platform.DESKTOP,
+                private_key,
+            ),
+            format="json",
+        )
+        self.assertEqual(blocked_response.status_code, 429)
 
 
 class OfflineAuthorizationTests(TestCase):
@@ -823,6 +1068,7 @@ class OfflineAuthorizationTests(TestCase):
             platform=Device.Platform.DESKTOP,
             registered_by=self.admin,
         )
+        self.device_private_key = ec.generate_private_key(ec.SECP256R1())
         self.grant_payload = {
             "user": self.cashier.id,
             "device": self.device.id,
@@ -905,13 +1151,14 @@ class OfflineAuthorizationTests(TestCase):
 
         login_response = self.client.post(
             reverse("login"),
-            {
-                "username": self.cashier.username,
-                "password": "Secure-grant-cashier-password-928!",
-                "device_sync_id": str(self.device.sync_id),
-                "device_name": self.device.name,
-                "device_platform": self.device.platform,
-            },
+            _device_login_data(
+                self.cashier,
+                "Secure-grant-cashier-password-928!",
+                self.device.sync_id,
+                self.device.name,
+                self.device.platform,
+                self.device_private_key,
+            ),
             format="json",
         )
         self.assertEqual(login_response.status_code, 200)
@@ -922,7 +1169,12 @@ class OfflineAuthorizationTests(TestCase):
 
         self.client.force_authenticate(user=None)
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {login_response.data['access']}"
+            HTTP_AUTHORIZATION=f"Bearer {login_response.data['access']}",
+            **_device_request_headers(
+                self.device_private_key,
+                "GET",
+                reverse("users-me"),
+            ),
         )
         profile_response = self.client.get(reverse("users-me"))
         self.assertEqual(profile_response.status_code, 200)

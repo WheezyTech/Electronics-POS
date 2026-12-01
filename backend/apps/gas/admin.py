@@ -9,6 +9,7 @@ from .models import (
     GasPayment,
     GasPurchase,
     GasRefill,
+    GasRefillItem,
     GasAccessory,
     GasAccessorySale,
     GasAccessorySaleItem,
@@ -222,6 +223,11 @@ class CylinderDepositAdmin(GasAdmin):
     date_hierarchy = "created_at"
 
 
+class GasRefillItemInline(admin.TabularInline):
+    model = GasRefillItem
+    extra = 0
+
+
 @admin.register(GasRefill)
 class GasRefillAdmin(GasAdmin):
     list_display = (
@@ -243,6 +249,7 @@ class GasRefillAdmin(GasAdmin):
         "transaction_reference",
     )
     date_hierarchy = "created_at"
+    inlines = [GasRefillItemInline]
 
 
 @admin.register(GasExchange)
