@@ -29,6 +29,8 @@ const money = (value) =>
   }).format(Number(value || 0));
 
 const number = (value) => Number(value || 0).toLocaleString("en-KE");
+const collectedByMethod = (rows, method) =>
+  Number(rows?.find((row) => row.payment_method === method)?.collected || 0);
 
 const dateKey = (date) => {
   const year = date.getFullYear();
@@ -603,6 +605,22 @@ export default function Dashboard() {
   const rangeGrossProfit =
     Number(rangeElectronicsReport?.sales?.gross_profit || 0)
     + Number(rangeGasReport?.daily?.gas_profit || 0);
+  const rangeElectronicsCash = collectedByMethod(
+    rangeElectronicsReport?.payment_breakdown,
+    "CASH"
+  );
+  const rangeElectronicsBank = collectedByMethod(
+    rangeElectronicsReport?.payment_breakdown,
+    "BANK"
+  );
+  const rangeGasCash = collectedByMethod(
+    rangeElectronicsReport?.gas_payment_breakdown,
+    "CASH"
+  );
+  const rangeGasBank = collectedByMethod(
+    rangeElectronicsReport?.gas_payment_breakdown,
+    "BANK"
+  );
   const todayGasSales = (() => {
     const daily = todayGasReport?.daily || {};
     return Number(daily.refill_sales || 0)
@@ -938,15 +956,44 @@ export default function Dashboard() {
           )}
           <div className="grid gap-3 p-4 sm:grid-cols-3">
             {[
-              ["Electronics sales", rangeElectronicsRevenue, "bg-cyan-50", "text-cyan-700"],
-              ["Gas & LPG sales", rangeGasRevenue, "bg-orange-50", "text-orange-700"],
-              ["Combined gross sales", rangeGrossRevenue, "bg-blue-50", "text-blue-700"],
-            ].map(([label, amount, background, color]) => (
+              {
+                label: "Electronics sales",
+                amount: rangeElectronicsRevenue,
+                background: "bg-cyan-50",
+                color: "text-cyan-700",
+                payments: [["Cash", rangeElectronicsCash], ["Bank", rangeElectronicsBank]],
+              },
+              {
+                label: "Gas & LPG sales",
+                amount: rangeGasRevenue,
+                background: "bg-orange-50",
+                color: "text-orange-700",
+                payments: [["Cash", rangeGasCash], ["Bank", rangeGasBank]],
+              },
+              {
+                label: "Combined gross sales",
+                amount: rangeGrossRevenue,
+                background: "bg-blue-50",
+                color: "text-blue-700",
+              },
+            ].map(({ label, amount, background, color, payments }) => (
               <div key={label} className={`rounded-xl p-4 ${background}`}>
                 <p className="text-xs font-medium text-slate-600">{label}</p>
                 <p className={`mt-2 text-xl font-bold ${color}`}>
                   {rangeSalesLoading ? "..." : rangeSalesError ? "—" : money(amount)}
                 </p>
+                {payments && (
+                  <dl className="mt-3 space-y-1 border-t border-slate-200/70 pt-2 text-xs">
+                    {payments.map(([method, total]) => (
+                      <div key={method} className="flex items-center justify-between gap-2">
+                        <dt className="text-slate-600">{method}</dt>
+                        <dd className="font-semibold text-slate-800">
+                          {rangeSalesLoading ? "..." : rangeSalesError ? "—" : money(total)}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
               </div>
             ))}
           </div>

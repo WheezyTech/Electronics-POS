@@ -21,6 +21,7 @@ from apps.purchases.models import (
     SupplierInvoice, SupplierPayment, Supplier
 )
 from apps.gas.models import (
+    GasAccessorySale,
     GasExchange,
     GasPayment,
     GasRefill,
@@ -252,18 +253,26 @@ class DashboardOverviewAPIView(APIView):
             date_from,
             date_to,
         )
+        gas_accessory_sales = apply_date_filter(
+            GasAccessorySale.objects.all(),
+            "created_at",
+            date_from,
+            date_to,
+        )
         gas_payments = GasPayment.objects.all()
         if date_from:
             gas_payments = gas_payments.filter(
                 Q(gas_refill__created_at__date__gte=date_from)
                 | Q(gas_exchange__created_at__date__gte=date_from)
                 | Q(cylinder_sale__created_at__date__gte=date_from)
+                | Q(gas_accessory_sale__created_at__date__gte=date_from)
             )
         if date_to:
             gas_payments = gas_payments.filter(
                 Q(gas_refill__created_at__date__lte=date_to)
                 | Q(gas_exchange__created_at__date__lte=date_to)
                 | Q(cylinder_sale__created_at__date__lte=date_to)
+                | Q(gas_accessory_sale__created_at__date__lte=date_to)
             )
         gas_payment_totals = gas_payments.values("payment_method").annotate(
             collected=Coalesce(Sum("amount"), ZERO),
@@ -352,6 +361,11 @@ class DashboardOverviewAPIView(APIView):
             F("selling_price") * F("quantity")
             + F("accessories_total")
             + tax_if_excluded,
+        )
+        add_unallocated_transaction_payments(
+            gas_accessory_sales,
+            "gas_accessory_sale_id",
+            F("subtotal") + tax_if_excluded,
         )
 
         gas_cashier_totals = {}

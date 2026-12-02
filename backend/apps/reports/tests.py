@@ -7,6 +7,7 @@ from rest_framework.test import APITestCase
 
 from apps.inventory.models import StockLocation
 from apps.gas.models import (
+    GasAccessorySale,
     GasBrand,
     GasCylinderSize,
     GasExchange,
@@ -186,6 +187,14 @@ class DashboardRefundAccountingTests(APITestCase):
             recorded_by=self.cashier,
             created_at=self.completed_at,
         )
+        GasAccessorySale.objects.create(
+            reference="DASH-ACCESSORY-LEGACY",
+            location=self.location,
+            subtotal="12.00",
+            payment_method="BANK",
+            recorded_by=self.cashier,
+            created_at=self.completed_at,
+        )
 
         self.client.force_authenticate(user=self.manager)
         response = self.client.get(reverse("dashboard"))
@@ -197,14 +206,14 @@ class DashboardRefundAccountingTests(APITestCase):
         }
         self.assertEqual(gas_breakdown["CASH"]["collected"], "30.00")
         self.assertEqual(gas_breakdown["MPESA"]["collected"], "80.00")
-        self.assertEqual(gas_breakdown["BANK"]["collected"], "58.00")
+        self.assertEqual(gas_breakdown["BANK"]["collected"], "70.00")
         self.assertEqual(gas_breakdown["Not recorded"]["collected"], "35.00")
         self.assertEqual(
             sum(
                 Decimal(row["collected"])
                 for row in response.data["gas_payment_breakdown"]
             ),
-            Decimal("203.00"),
+            Decimal("215.00"),
         )
         gas_cashier = response.data["gas_cashier_performance"][0]
         self.assertEqual(gas_cashier["cashier"], self.cashier.username)
