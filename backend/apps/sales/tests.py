@@ -11,6 +11,12 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import Device, OfflineAuthorization
+from apps.gas.models import (
+    GasBrand,
+    GasCylinderSize,
+    GasPayment,
+    GasRefill,
+)
 from apps.inventory.models import StockBalance, StockLocation
 from apps.products.models import Category, Product, Unit
 from .models import (
@@ -96,6 +102,146 @@ class MpesaRequestTests(SimpleTestCase):
                     amount=Decimal("10.00"),
                     account_reference="SALE-TEST",
                 )
+
+
+class PublicReceiptLinkTests(APITestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.cashier = user_model.objects.create_user(
+            username="receipt-cashier",
+            email="receipt-cashier@example.test",
+            password="test-password",
+            role="CASHIER",
+        )
+        self.other_cashier = user_model.objects.create_user(
+            username="other-receipt-cashier",
+            email="other-receipt-cashier@example.test",
+            password="test-password",
+            role="CASHIER",
+        )
+        self.location = StockLocation.objects.create(
+            name="Receipt store",
+            code="RECEIPT-STORE",
+        )
+        self.category = Category.objects.create(name="Receipt products")
+        self.unit = Unit.objects.create(name="Piece", abbreviation="pc")
+        self.product = Product.objects.create(
+            name="Receipt product",
+            sku="RECEIPT-001",
+            category=self.category,
+            unit=self.unit,
+            cost_price="5.00",
+            selling_price="12.00",
+        )
+
+    def test_public_electronics_receipt_uses_database_details(self):
+        sale = Sale.objects.create(
+            cashier=self.cashier,
+            location=self.location,
+            customer_name="Receipt Customer",
+            customer_phone="0700000000",
+            subtotal="12.00",
+            total_amount="12.00",
+            status=Sale.Status.COMPLETED,
+            completed_at=timezone.now(),
+        )
+        SaleItem.objects.create(
+            sale=sale,
+            product=self.product,
+            quantity="1.000",
+            unit_price="12.00",
+            cost_price="5.00",
+        )
+        SalePayment.objects.create(
+            sale=sale,
+            payment_method=SalePayment.PaymentMethod.CASH,
+            amount="12.00",
+            received_by=self.cashier,
+        )
+        self.client.force_authenticate(user=self.cashier)
+
+        link_response = self.client.post(
+            reverse("receipt-link"),
+            {"reference": sale.reference},
+            format="json",
+        )
+
+        self.assertEqual(link_response.status_code, 200)
+        token = link_response.data["token"]
+        self.client.force_authenticate(user=None)
+        receipt_response = self.client.get(
+            reverse("public-receipt", kwargs={"token": token})
+        )
+
+        self.assertEqual(receipt_response.status_code, 200)
+        self.assertEqual(receipt_response.data["customer_name"], "Receipt Customer")
+        self.assertEqual(receipt_response.data["customer_phone"], "0700000000")
+        self.assertEqual(receipt_response.data["items"][0]["product_name"], "Receipt product")
+        self.assertEqual(receipt_response.data["payments"][0]["payment_method"], "CASH")
+        self.assertEqual(receipt_response["Cache-Control"], "private, no-store")
+
+    def test_public_gas_receipt_uses_database_details(self):
+        brand = GasBrand.objects.create(name="Receipt Gas")
+        size = GasCylinderSize.objects.create(name="6kg", weight_kg="6.00")
+        refill = GasRefill.objects.create(
+            reference="PUBLIC-REFILL-1",
+            location=self.location,
+            brand=brand,
+            size=size,
+            customer_name="Gas Customer",
+            customer_phone="0711111111",
+            quantity=1,
+            refill_price="800.00",
+            total_amount="800.00",
+            recorded_by=self.cashier,
+        )
+        GasPayment.objects.create(
+            gas_refill=refill,
+            payment_method=GasPayment.PaymentMethod.BANK,
+            amount="800.00",
+            received_by=self.cashier,
+        )
+        self.client.force_authenticate(user=self.cashier)
+
+        link_response = self.client.post(
+            reverse("receipt-link"),
+            {
+                "receipt_type": "GAS_REFILL",
+                "reference": refill.reference,
+            },
+            format="json",
+        )
+
+        self.assertEqual(link_response.status_code, 200)
+        self.client.force_authenticate(user=None)
+        receipt_response = self.client.get(
+            reverse(
+                "public-receipt",
+                kwargs={"token": link_response.data["token"]},
+            )
+        )
+
+        self.assertEqual(receipt_response.status_code, 200)
+        self.assertEqual(receipt_response.data["customer_phone"], "0711111111")
+        self.assertIn("Receipt Gas", receipt_response.data["items"][0]["product_name"])
+        self.assertEqual(receipt_response.data["payments"][0]["amount"], "800.00")
+
+    def test_cashier_cannot_create_links_for_another_cashiers_receipt(self):
+        sale = Sale.objects.create(
+            cashier=self.other_cashier,
+            location=self.location,
+            status=Sale.Status.COMPLETED,
+            completed_at=timezone.now(),
+        )
+        self.client.force_authenticate(user=self.cashier)
+
+        response = self.client.post(
+            reverse("receipt-link"),
+            {"reference": sale.reference},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
 
 
 class CashierShiftOpeningTests(APITestCase):

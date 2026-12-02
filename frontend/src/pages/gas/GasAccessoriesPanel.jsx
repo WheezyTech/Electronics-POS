@@ -61,6 +61,7 @@ function errorText(error) {
 
 function accessoryReceipt(sale) {
   return {
+    receipt_type: "GAS_ACCESSORY_SALE",
     reference: sale.reference,
     created_at: sale.created_at,
     location_name: sale.location_name,

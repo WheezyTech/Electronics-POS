@@ -7,6 +7,7 @@ import {
   printBluetoothReceipt,
   printNetworkReceipt,
 } from "../api/bluetoothPrinter";
+import api from "../api/axios";
 import receiptLogo from "../../assets/branding/Electronics POS Receipt logo.png";
 
 const money = (value) =>
@@ -26,6 +27,12 @@ const dateTime = (value) => {
     timeStyle: "short",
   })}.${String(date.getMilliseconds()).padStart(3, "0")}`;
 };
+
+const publicReceiptBase =
+  import.meta.env.VITE_PUBLIC_APP_URL ||
+  (import.meta.env.DEV
+    ? window.location.origin
+    : "https://www.electronicspos.shop");
 
 async function getReceiptLogoBase64() {
   const response = await fetch(receiptLogo);
@@ -106,38 +113,75 @@ export default function ReceiptPreview({ sale, onClose, autoPrint = false }) {
   const [showPrinterPicker, setShowPrinterPicker] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState("");
-  const [qrDataUrl, setQrDataUrl] = useState("");
+  const [qrResult, setQrResult] = useState(null);
+  const receiptType = sale.receipt_type || "ELECTRONICS";
+  const currentQrResult =
+    qrResult?.reference === sale.reference &&
+    qrResult?.receiptType === receiptType &&
+    qrResult?.syncStatus === sale.sync_status
+      ? qrResult
+      : null;
+  const qrDataUrl = currentQrResult?.dataUrl || "";
 
   useEffect(() => {
     let active = true;
-    QRCode.toDataURL(
-      JSON.stringify({
-        receipt: sale.reference,
-        total: sale.total_amount,
-        time: sale.client_completed_at || sale.completed_at || sale.created_at,
-      }),
-      { width: 180, margin: 1 }
-    )
-      .then((url) => {
-        if (active) setQrDataUrl(url);
-      })
-      .catch(() => {
-        if (active) setQrDataUrl("");
-      });
+    if (syncPending) return () => {
+      active = false;
+    };
+
+    const createPublicReceiptQr = async () => {
+      try {
+        const response = await api.post("/sales/receipt-link/", {
+          receipt_type: receiptType,
+          reference: sale.reference,
+        });
+        const receiptUrl =
+          `${publicReceiptBase.replace(/\/+$/, "")}/receipt/` +
+          encodeURIComponent(response.data.token);
+        const dataUrl = await QRCode.toDataURL(receiptUrl, {
+          width: 180,
+          margin: 1,
+        });
+        if (active) {
+          setQrResult({
+            reference: sale.reference,
+            receiptType,
+            syncStatus: sale.sync_status,
+            url: receiptUrl,
+            dataUrl,
+          });
+        }
+      } catch (error) {
+        if (active) {
+          setQrResult({
+            reference: sale.reference,
+            receiptType,
+            syncStatus: sale.sync_status,
+            error:
+              error.response?.data?.detail ||
+              "The online receipt link could not be created.",
+          });
+        }
+      }
+    };
+
+    createPublicReceiptQr();
     return () => {
       active = false;
     };
-  }, [sale.reference, sale.total_amount, sale.created_at, sale.completed_at, sale.client_completed_at]);
+  }, [sale.reference, receiptType, sale.sync_status, syncPending]);
 
   const printReceipt = useCallback(async () => {
     setPrintError("");
+    const qrCodeDataUrl = currentQrResult?.dataUrl || "";
     if (window.electronAPI?.printNetworkReceipt) {
       setPrinting(true);
       try {
         await window.electronAPI.printNetworkReceipt(
           networkPrinterHost,
           networkPrinterPort,
-          thermalReceiptText(sale)
+          thermalReceiptText(sale),
+          currentQrResult?.url || ""
         );
         localStorage.setItem("receipt_printer_host", networkPrinterHost);
         localStorage.setItem("receipt_printer_port", String(networkPrinterPort));
@@ -166,7 +210,7 @@ export default function ReceiptPreview({ sale, onClose, autoPrint = false }) {
           networkPrinterPort,
           thermalReceiptText(sale),
           await getReceiptLogoBase64(),
-          qrDataUrl ? qrDataUrl.split(",")[1] : ""
+          qrCodeDataUrl ? qrCodeDataUrl.split(",")[1] : ""
         );
         localStorage.setItem("receipt_printer_host", networkPrinterHost);
         localStorage.setItem("receipt_printer_port", String(networkPrinterPort));
@@ -190,7 +234,7 @@ export default function ReceiptPreview({ sale, onClose, autoPrint = false }) {
         rememberedPrinter.address,
         thermalReceiptText(sale),
         await getReceiptLogoBase64(),
-        qrDataUrl ? qrDataUrl.split(",")[1] : ""
+        qrCodeDataUrl ? qrCodeDataUrl.split(",")[1] : ""
       );
     } catch (error) {
       setPrintError(
@@ -202,7 +246,14 @@ export default function ReceiptPreview({ sale, onClose, autoPrint = false }) {
     } finally {
       setPrinting(false);
     }
-  }, [sale, selectedPrinter, printerTransport, networkPrinterHost, networkPrinterPort, qrDataUrl]);
+  }, [
+    sale,
+    selectedPrinter,
+    printerTransport,
+    networkPrinterHost,
+    networkPrinterPort,
+    currentQrResult,
+  ]);
 
   const printToSelectedPrinter = async () => {
     if (printerTransport === "network" && !networkPrinterHost.trim()) {
@@ -221,7 +272,8 @@ export default function ReceiptPreview({ sale, onClose, autoPrint = false }) {
         await window.electronAPI.printNetworkReceipt(
           networkPrinterHost,
           networkPrinterPort,
-          thermalReceiptText(sale)
+          thermalReceiptText(sale),
+          currentQrResult?.url || ""
         );
         localStorage.setItem("receipt_printer_transport", "network");
         localStorage.setItem("receipt_printer_host", networkPrinterHost);
@@ -269,13 +321,23 @@ export default function ReceiptPreview({ sale, onClose, autoPrint = false }) {
   }, [printReceipt]);
 
   useEffect(() => {
-    if (!autoPrint) return undefined;
+    const qrReady =
+      syncPending ||
+      currentQrResult?.dataUrl ||
+      currentQrResult?.error;
+    if (!autoPrint || !qrReady) return undefined;
 
     const printTimer = window.setTimeout(() => {
       printReceiptRef.current();
     }, 250);
     return () => window.clearTimeout(printTimer);
-  }, [autoPrint, sale.reference]);
+  }, [
+    autoPrint,
+    sale.reference,
+    syncPending,
+    currentQrResult?.dataUrl,
+    currentQrResult?.error,
+  ]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/60 p-4">
@@ -555,13 +617,36 @@ export default function ReceiptPreview({ sale, onClose, autoPrint = false }) {
             Powered by Electronics POS
           </p>
           {qrDataUrl && (
-            <div className="mt-3 flex justify-center">
-              <img
-                src={qrDataUrl}
-                alt={`QR code for receipt ${sale.reference}`}
-                className="h-28 w-28"
-              />
+            <div className="mt-3 text-center">
+              <div className="flex justify-center">
+                <img
+                  src={qrDataUrl}
+                  alt={`QR code to view receipt ${sale.reference} online`}
+                  className="h-28 w-28"
+                />
+              </div>
+              <p className="mt-1">Scan to view this receipt online</p>
+              {currentQrResult?.url && (
+                <a
+                  href={currentQrResult.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 inline-block text-blue-700 underline print:hidden"
+                >
+                  Open receipt online
+                </a>
+              )}
             </div>
+          )}
+          {syncPending && (
+            <p className="mt-2 text-center text-[10px] print:hidden">
+              Online receipt link will be available after this sale syncs.
+            </p>
+          )}
+          {currentQrResult?.error && (
+            <p role="status" className="mt-2 text-center text-[10px] text-red-700 print:hidden">
+              {currentQrResult.error}
+            </p>
           )}
         </div>
       </div>

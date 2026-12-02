@@ -167,6 +167,11 @@ const buildGasReceipt = (transaction, label) => {
     : [cylinderItem];
 
   return {
+    receipt_type: label.includes("REFILL")
+      ? "GAS_REFILL"
+      : label.includes("EXCHANGE")
+        ? "GAS_EXCHANGE"
+        : "GAS_CYLINDER_SALE",
     reference: transaction.reference,
     created_at: transaction.created_at,
     location_name: transaction.location_name,

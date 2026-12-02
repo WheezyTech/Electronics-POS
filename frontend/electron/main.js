@@ -71,10 +71,34 @@ ipcMain.handle("update:install", () => {
   autoUpdater.quitAndInstall();
 });
 
+function escPosQrCommands(value) {
+  const data = Buffer.from(String(value || ""), "utf8");
+  if (!data.length) return Buffer.alloc(0);
+  if (data.length > 65532) {
+    throw new Error("The receipt QR data is too large to print.");
+  }
+
+  const payloadLength = data.length + 3;
+  return Buffer.concat([
+    Buffer.from([0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]),
+    Buffer.from([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, 0x06]),
+    Buffer.from([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x30]),
+    Buffer.from([
+      0x1d, 0x28, 0x6b,
+      payloadLength & 0xff,
+      (payloadLength >> 8) & 0xff,
+      0x31, 0x50, 0x30,
+    ]),
+    data,
+    Buffer.from([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30]),
+  ]);
+}
+
 ipcMain.handle("printer:network-print", async (_event, payload) => {
   const host = String(payload?.host || "").trim();
   const port = Number(payload?.port) || 9100;
   const text = String(payload?.text || "");
+  const qrCommands = escPosQrCommands(payload?.qrText);
 
   if (!host || !text) {
     throw new Error("A printer IP address and receipt text are required.");
@@ -85,7 +109,11 @@ ipcMain.handle("printer:network-print", async (_event, payload) => {
       const commands = Buffer.concat([
         Buffer.from([0x1b, 0x40]),
         Buffer.from(text, "utf8"),
-        Buffer.from([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]),
+        Buffer.from([0x0a]),
+        qrCommands.length ? Buffer.from([0x1b, 0x61, 0x01]) : Buffer.alloc(0),
+        qrCommands,
+        qrCommands.length ? Buffer.from([0x1b, 0x61, 0x00]) : Buffer.alloc(0),
+        Buffer.from([0x0a, 0x0a, 0x1d, 0x56, 0x00]),
       ]);
       socket.end(commands);
     });

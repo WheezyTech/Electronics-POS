@@ -1,6 +1,7 @@
 
 from decimal import Decimal
 
+from django.core import signing
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
@@ -16,6 +17,12 @@ from apps.accounts.permissions import IsAdministrator, ReadOnlyStaffRoles
 from apps.inventory.models import StockMovement
 from apps.inventory.models import StockBalance
 from apps.inventory.services import change_stock
+from apps.gas.models import (
+    GasAccessorySale,
+    GasExchange,
+    GasRefill,
+    NewCylinderSale,
+)
 
 from .models import MpesaTransaction, Sale, SaleItem, SalePayment
 from .serializers import (
@@ -56,6 +63,305 @@ from .mpesa import (
     initiate_stk_push,
     normalize_mpesa_phone,
 )
+
+
+PUBLIC_RECEIPT_SIGNING_SALT = "sales.public-receipt"
+PUBLIC_RECEIPT_MAX_AGE = 365 * 24 * 60 * 60
+PUBLIC_GAS_RECEIPT_MODELS = {
+    "GAS_REFILL": GasRefill,
+    "GAS_EXCHANGE": GasExchange,
+    "GAS_CYLINDER_SALE": NewCylinderSale,
+    "GAS_ACCESSORY_SALE": GasAccessorySale,
+}
+RECEIPT_MANAGEMENT_ROLES = {
+    "ADMINISTRATOR",
+    "STORE_MANAGER",
+    "ACCOUNTANT",
+    "AUDITOR",
+}
+
+
+class ReceiptLinkAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        receipt_type = request.data.get("receipt_type", "ELECTRONICS")
+        reference = request.data.get("reference")
+
+        if not isinstance(receipt_type, str) or not receipt_type:
+            raise ValidationError({
+                "receipt_type": "A valid receipt type is required."
+            })
+        if not reference or not isinstance(reference, str):
+            raise ValidationError({"reference": "A receipt reference is required."})
+
+        if receipt_type == "ELECTRONICS":
+            receipt = Sale.objects.filter(reference=reference).first()
+            if not receipt or receipt.status != Sale.Status.COMPLETED:
+                raise ValidationError({"reference": "Completed receipt not found."})
+            owner_id = receipt.cashier_id
+        else:
+            model = PUBLIC_GAS_RECEIPT_MODELS.get(receipt_type)
+            if not model:
+                raise ValidationError({"receipt_type": "Unsupported receipt type."})
+            receipt = model.objects.filter(reference=reference).first()
+            if not receipt:
+                raise ValidationError({"reference": "Receipt not found."})
+            owner_id = receipt.recorded_by_id
+
+        user = request.user
+        privileged = user.is_superuser or user.role in RECEIPT_MANAGEMENT_ROLES
+        allowed_cashier_roles = {
+            "CASHIER",
+            "ELECTRONICS_CASHIER",
+            "GAS_LPG_CASHIER",
+            "SUPERVISOR",
+        }
+        if not privileged and (
+            user.role not in allowed_cashier_roles or owner_id != user.pk
+        ):
+            raise PermissionDenied("You cannot create a public link for this receipt.")
+
+        token = signing.dumps(
+            {"type": receipt_type, "id": str(receipt.pk)},
+            salt=PUBLIC_RECEIPT_SIGNING_SALT,
+        )
+        response = Response({"token": token})
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class PublicReceiptAPIView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request, token):
+        try:
+            signed_receipt = signing.loads(
+                token,
+                salt=PUBLIC_RECEIPT_SIGNING_SALT,
+                max_age=PUBLIC_RECEIPT_MAX_AGE,
+            )
+        except signing.BadSignature:
+            return Response({"detail": "Receipt link is invalid or expired."}, status=404)
+
+        receipt_type = signed_receipt.get("type")
+        receipt_id = signed_receipt.get("id")
+        if receipt_type == "ELECTRONICS":
+            receipt = Sale.objects.select_related(
+                "cashier", "location"
+            ).prefetch_related(
+                "items__product", "payments"
+            ).filter(
+                pk=receipt_id,
+                status=Sale.Status.COMPLETED,
+            ).first()
+            if not receipt:
+                return Response({"detail": "Receipt not found."}, status=404)
+            data = {
+                "receipt_type": "Electronics sale",
+                "reference": receipt.reference,
+                "created_at": (
+                    receipt.client_completed_at
+                    or receipt.completed_at
+                    or receipt.created_at
+                ),
+                "cashier_name": receipt.cashier.username,
+                "location_name": receipt.location.name,
+                "customer_name": receipt.customer_name,
+                "customer_phone": receipt.customer_phone,
+                "subtotal": str(receipt.subtotal),
+                "discount_amount": str(receipt.discount_amount),
+                "tax_amount": str(receipt.tax_amount),
+                "total_amount": str(receipt.total_amount),
+                "items": [
+                    {
+                        "id": item.pk,
+                        "product_name": item.product.name,
+                        "sku": item.product.sku,
+                        "quantity": str(item.quantity),
+                        "unit_price": str(item.unit_price),
+                        "line_total": str(item.line_total),
+                    }
+                    for item in receipt.items.all()
+                ],
+                "payments": [
+                    {
+                        "id": payment.pk,
+                        "payment_method": payment.payment_method,
+                        "amount": str(payment.amount),
+                        "transaction_reference": payment.transaction_reference,
+                    }
+                    for payment in receipt.payments.all()
+                ],
+            }
+        else:
+            model = PUBLIC_GAS_RECEIPT_MODELS.get(receipt_type)
+            if not model:
+                return Response({"detail": "Receipt not found."}, status=404)
+
+            related = ["location", "recorded_by"]
+            if receipt_type in {"GAS_REFILL", "GAS_EXCHANGE", "GAS_CYLINDER_SALE"}:
+                related.extend(["brand", "size"])
+            if receipt_type == "GAS_REFILL":
+                receipt = model.objects.select_related(
+                    *related
+                ).prefetch_related(
+                    "items__brand", "items__customer_brand", "items__size", "payments"
+                ).filter(pk=receipt_id).first()
+            elif receipt_type == "GAS_CYLINDER_SALE":
+                receipt = model.objects.select_related(
+                    *related
+                ).prefetch_related(
+                    "accessory_items__product",
+                    "gas_accessory_items__accessory",
+                    "payments",
+                ).filter(pk=receipt_id).first()
+            elif receipt_type == "GAS_ACCESSORY_SALE":
+                receipt = model.objects.select_related(
+                    *related
+                ).prefetch_related("items__accessory", "payments").filter(
+                    pk=receipt_id
+                ).first()
+            else:
+                receipt = model.objects.select_related(
+                    *related
+                ).prefetch_related("payments").filter(pk=receipt_id).first()
+            if not receipt:
+                return Response({"detail": "Receipt not found."}, status=404)
+
+            if receipt_type == "GAS_REFILL":
+                base_amount = receipt.total_amount
+                receipt_items = [
+                    {
+                        "id": item.pk,
+                        "product_name": (
+                            f"GAS REFILL — {item.brand.name} ({item.size.name}); "
+                            f"empty returned: {item.customer_brand.name}"
+                        ),
+                        "quantity": item.quantity,
+                        "unit_price": str(item.refill_price),
+                        "line_total": str(item.total_amount),
+                    }
+                    for item in receipt.items.all()
+                ]
+                if not receipt_items:
+                    receipt_items = [{
+                        "id": receipt.pk,
+                        "product_name": (
+                            f"GAS REFILL — {receipt.brand.name} ({receipt.size.name})"
+                        ),
+                        "quantity": receipt.quantity,
+                        "unit_price": str(receipt.refill_price),
+                        "line_total": str(receipt.total_amount),
+                    }]
+            elif receipt_type == "GAS_EXCHANGE":
+                base_amount = receipt.refill_payment
+                receipt_items = [{
+                    "id": receipt.pk,
+                    "product_name": (
+                        f"CYLINDER EXCHANGE — {receipt.brand.name} ({receipt.size.name})"
+                    ),
+                    "quantity": receipt.quantity,
+                    "unit_price": str(receipt.refill_payment),
+                    "line_total": str(receipt.refill_payment),
+                }]
+            elif receipt_type == "GAS_CYLINDER_SALE":
+                base_amount = (
+                    receipt.selling_price * receipt.quantity
+                    + receipt.accessories_total
+                )
+                receipt_items = [{
+                    "id": receipt.pk,
+                    "product_name": (
+                        f"{receipt.status} CYLINDER SALE — "
+                        f"{receipt.brand.name} ({receipt.size.name})"
+                    ),
+                    "quantity": receipt.quantity,
+                    "unit_price": str(receipt.selling_price),
+                    "line_total": str(receipt.selling_price * receipt.quantity),
+                }]
+                receipt_items.extend([
+                    {
+                        "id": item.pk,
+                        "product_name": item.product.name,
+                        "sku": item.product.sku,
+                        "quantity": item.quantity,
+                        "unit_price": str(item.unit_price),
+                        "line_total": str(item.line_total),
+                    }
+                    for item in receipt.accessory_items.all()
+                ])
+                receipt_items.extend([
+                    {
+                        "id": item.pk,
+                        "product_name": item.accessory.name,
+                        "quantity": item.quantity,
+                        "unit_price": str(item.unit_price),
+                        "line_total": str(item.line_total),
+                    }
+                    for item in receipt.gas_accessory_items.all()
+                ])
+            else:
+                base_amount = receipt.subtotal
+                receipt_items = [
+                    {
+                        "id": item.pk,
+                        "product_name": item.accessory.name,
+                        "sku": item.accessory.sku,
+                        "quantity": item.quantity,
+                        "unit_price": str(item.unit_price),
+                        "line_total": str(item.line_total),
+                    }
+                    for item in receipt.items.all()
+                ]
+
+            total_amount = (
+                base_amount
+                if receipt.tax_included
+                else base_amount + receipt.tax_amount
+            )
+            payments = [
+                {
+                    "id": payment.pk,
+                    "payment_method": payment.payment_method,
+                    "amount": str(payment.amount),
+                    "transaction_reference": payment.transaction_reference,
+                }
+                for payment in receipt.payments.all()
+            ]
+            if not payments and receipt.payment_method:
+                payments = [{
+                    "id": f"{receipt_type}-{receipt.pk}-payment",
+                    "payment_method": receipt.payment_method,
+                    "amount": str(total_amount),
+                    "transaction_reference": receipt.transaction_reference,
+                }]
+            data = {
+                "receipt_type": receipt_type.replace("_", " ").title(),
+                "reference": receipt.reference,
+                "created_at": receipt.created_at,
+                "cashier_name": receipt.recorded_by.username,
+                "location_name": receipt.location.name,
+                "customer_name": receipt.customer_name,
+                "customer_phone": receipt.customer_phone,
+                "subtotal": str(
+                    base_amount - receipt.tax_amount
+                    if receipt.tax_included
+                    else base_amount
+                ),
+                "discount_amount": "0.00",
+                "tax_amount": str(receipt.tax_amount),
+                "total_amount": str(total_amount),
+                "items": receipt_items,
+                "payments": payments,
+            }
+
+        response = Response(data)
+        response["Cache-Control"] = "private, no-store"
+        response["X-Robots-Tag"] = "noindex, nofollow"
+        return response
+
 
 class SaleViewSet(viewsets.ModelViewSet):
     queryset = Sale.objects.select_related(

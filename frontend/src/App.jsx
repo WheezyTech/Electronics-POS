@@ -37,6 +37,7 @@ import Home from "./pages/public/Home";
 import About from "./pages/public/About";
 import Services from "./pages/public/Services";
 import Contact from "./pages/public/Contact";
+import PublicReceipt from "./pages/public/PublicReceipt";
 import Support from "./pages/support/Support";
 import SecurityDashboard from "./pages/security/SecurityDashboard";
 import Sessions from "./pages/security/Sessions";
@@ -96,6 +97,7 @@ function App() {
             <Route path="/about" element={<About />} />
             <Route path="/services" element={<Services />} />
             <Route path="/contact" element={<Contact />} />
+            <Route path="/receipt/:token" element={<PublicReceipt />} />
           </Route>
           <Route path="/login" element={<LoginEntry />} />
           <Route path="/forgot-password" element={<PasswordReset />} />

@@ -7,6 +7,8 @@ from .views import (
     MpesaInitiateAPIView,
     MpesaStatusAPIView,
     MpesaCallbackAPIView,
+    ReceiptLinkAPIView,
+    PublicReceiptAPIView,
 )
 
 router = DefaultRouter()
@@ -15,6 +17,16 @@ router.register("returns", SaleReturnViewSet, basename="sale-returns")
 router.register("shifts", CashierShiftViewSet, basename="cashier-shifts")
 
 urlpatterns = [
+    path(
+        "receipt-link/",
+        ReceiptLinkAPIView.as_view(),
+        name="receipt-link",
+    ),
+    path(
+        "public-receipts/<str:token>/",
+        PublicReceiptAPIView.as_view(),
+        name="public-receipt",
+    ),
     path(
         "mpesa/initiate/",
         MpesaInitiateAPIView.as_view(),
