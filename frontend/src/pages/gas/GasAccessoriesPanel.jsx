@@ -12,6 +12,19 @@ const paymentOptions = [
   ["CARD", "Card"],
   ["OTHER", "Other"],
 ];
+const paymentDetails = (sale) => {
+  if (sale.payments?.length) {
+    return sale.payments.map((payment) => ({
+      payment_method: payment.payment_method,
+      amount: Number(payment.amount || 0),
+    }));
+  }
+  if (!sale.payment_method) return [];
+  return [{
+    payment_method: sale.payment_method,
+    amount: Number(sale.total_amount || 0),
+  }];
+};
 const accessoryTypes = [
   ["BURNER", "Burner"],
   ["REGULATOR", "Regulator"],
@@ -561,8 +574,8 @@ export default function GasAccessoriesPanel({
         </div>
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr>{["Date", "Reference", "Location", "Items", "Total", "Payment", "Actions"].map((heading) => <th key={heading} className="whitespace-nowrap px-4 py-3">{heading}</th>)}</tr></thead>
-            <tbody>{sales.map((item) => <tr key={item.id} className="border-t border-slate-100 transition hover:bg-slate-50"><td className="whitespace-nowrap px-4 py-3">{new Date(item.created_at).toLocaleString()}</td><td className="px-4 py-3 font-medium text-slate-800">{item.reference}</td><td className="px-4 py-3">{item.location_name}</td><td className="max-w-sm px-4 py-3">{(item.items || []).map((line) => `${line.accessory_name} × ${line.quantity}`).join(", ")}</td><td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">{money(item.total_amount)}</td><td className="px-4 py-3">{item.payments?.map((payment) => payment.payment_method).join(", ") || item.payment_method || "—"}</td><td className="px-4 py-3"><button type="button" onClick={() => setReceiptSale(accessoryReceipt(item))} className="whitespace-nowrap rounded-lg px-2 py-1 font-medium text-blue-700 transition hover:bg-blue-50">Print receipt</button></td></tr>)}
+            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr>{["Date", "Reference", "Location", "Items", "Total", "Payment / amount", "Actions"].map((heading) => <th key={heading} className="whitespace-nowrap px-4 py-3">{heading}</th>)}</tr></thead>
+            <tbody>{sales.map((item) => <tr key={item.id} className="border-t border-slate-100 transition hover:bg-slate-50"><td className="whitespace-nowrap px-4 py-3">{new Date(item.created_at).toLocaleString()}</td><td className="px-4 py-3 font-medium text-slate-800">{item.reference}</td><td className="px-4 py-3">{item.location_name}</td><td className="max-w-sm px-4 py-3">{(item.items || []).map((line) => `${line.accessory_name} × ${line.quantity}`).join(", ")}</td><td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">{money(item.total_amount)}</td><td className="px-4 py-3">{paymentDetails(item).length ? <div className="space-y-1">{paymentDetails(item).map((payment, index) => <div key={`${payment.payment_method}-${index}`} className="whitespace-nowrap">{paymentOptions.find(([value]) => value === payment.payment_method)?.[1] || payment.payment_method} · <span className="font-semibold">{money(payment.amount)}</span></div>)}</div> : "—"}</td><td className="px-4 py-3"><button type="button" onClick={() => setReceiptSale(accessoryReceipt(item))} className="whitespace-nowrap rounded-lg px-2 py-1 font-medium text-blue-700 transition hover:bg-blue-50">Print receipt</button></td></tr>)}
               {!sales.length && <tr><td colSpan="7" className="px-4 py-4 text-slate-500">No standalone accessory sales yet.</td></tr>}
             </tbody>
           </table>

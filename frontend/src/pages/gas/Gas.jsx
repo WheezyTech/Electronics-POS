@@ -31,22 +31,45 @@ const paymentOptions = [
   ["CARD", "Card"],
   ["OTHER", "Other"],
 ];
-const transactionPaymentMethods = (transaction) => transaction.payments?.length
-  ? transaction.payments.map((payment) => payment.payment_method)
-  : transaction.payment_method
-    ? [transaction.payment_method]
-    : [];
+const transactionPaymentDetails = (transaction) => {
+  if (transaction.payments?.length) {
+    return transaction.payments.map((payment) => ({
+      payment_method: payment.payment_method,
+      amount: Number(payment.amount || 0),
+      transaction_reference: payment.transaction_reference,
+    }));
+  }
+  if (!transaction.payment_method) return [];
+
+  const baseAmount = Number(
+    transaction.sales_amount
+      ?? transaction.total_amount
+      ?? transaction.refill_payment
+      ?? transaction.subtotal
+      ?? 0
+  );
+  const taxAmount = transaction.tax_included
+    ? 0
+    : Number(transaction.tax_amount || 0);
+  return [{
+    payment_method: transaction.payment_method,
+    amount: baseAmount + taxAmount,
+    transaction_reference: transaction.transaction_reference,
+  }];
+};
 const PaymentMethodBadges = ({ transaction }) => {
-  const methods = transactionPaymentMethods(transaction);
+  const payments = transactionPaymentDetails(transaction);
   return (
     <div className="flex flex-wrap gap-1">
-      {methods.length
-        ? methods.map((method, index) => (
+      {payments.length
+        ? payments.map((payment, index) => (
             <span
-              key={`${method}-${index}`}
+              key={`${payment.payment_method}-${index}`}
               className="rounded bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600"
             >
-              {method}
+              {paymentOptions.find(([value]) => value === payment.payment_method)?.[1] || payment.payment_method}
+              {" · "}
+              {money(payment.amount)}
             </span>
           ))
         : <span className="text-xs text-slate-400">—</span>}
@@ -1579,12 +1602,22 @@ export default function Gas() {
                   <Detail label="Deposit" value={money(selectedGasSale.data.deposit_amount)} />
                 </>
               )}
-              <Detail
-                label="Payment method"
-                value={selectedGasSale.data.payments?.length
-                  ? selectedGasSale.data.payments.map((payment) => payment.payment_method).join(", ")
-                  : selectedGasSale.data.payment_method || "Not recorded"}
-              />
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Payment breakdown</p>
+                {transactionPaymentDetails(selectedGasSale.data).length ? (
+                  <div className="mt-1 space-y-1 text-sm text-slate-900">
+                    {transactionPaymentDetails(selectedGasSale.data).map((payment, index) => (
+                      <p key={`${payment.payment_method}-${index}`}>
+                        {paymentOptions.find(([value]) => value === payment.payment_method)?.[1] || payment.payment_method}
+                        {" — "}
+                        <span className="font-semibold">{money(payment.amount)}</span>
+                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-sm text-slate-900">Not recorded</p>
+                )}
+              </div>
               <Detail
                 label="Payment reference"
                 value={selectedGasSale.data.payments?.length
