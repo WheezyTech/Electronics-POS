@@ -14,7 +14,7 @@ const excludeDownloadsFromAndroidBuild = {
 };
 
 export default defineConfig(({ mode }) => ({
-  base: "./",
+  base: mode === "android" || mode === "electron" ? "./" : "/",
   plugins: [
     react(),
     tailwindcss(),
