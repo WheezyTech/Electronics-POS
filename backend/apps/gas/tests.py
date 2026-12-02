@@ -132,6 +132,52 @@ class GasExchangeTests(TestCase):
             "OVERDUE",
         )
 
+    def test_report_includes_taxed_gas_revenue_and_accessory_profit(self):
+        GasRefill.objects.create(
+            reference="REPORT-REFILL",
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            refill_price="100.00",
+            total_amount="100.00",
+            tax_amount="16.00",
+            recorded_by=self.user,
+        )
+        GasExchange.objects.create(
+            reference="REPORT-EXCHANGE",
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            customer_name="",
+            refill_payment="50.00",
+            tax_amount="8.00",
+            recorded_by=self.user,
+        )
+        NewCylinderSale.objects.create(
+            reference="REPORT-CYLINDER",
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            status="FULL",
+            selling_price="20.00",
+            accessories_total="10.00",
+            tax_amount="5.00",
+            recorded_by=self.user,
+        )
+        GasAccessorySale.objects.create(
+            reference="REPORT-ACCESSORY",
+            location=self.location,
+            subtotal="5.00",
+            tax_amount="1.00",
+            recorded_by=self.user,
+        )
+
+        response = self.client.get("/api/gas/reports/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["daily"]["gross_revenue"], Decimal("215.00"))
+        self.assertEqual(response.data["daily"]["gas_profit"], Decimal("185.00"))
+
     def test_exchange_issues_full_and_receives_empty(self):
         stock = GasStock.objects.create(
             location=self.location,

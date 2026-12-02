@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import F, Q, Sum
+from django.db.models import Case, DecimalField, F, Q, Sum, Value, When
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -1282,9 +1282,10 @@ class GasReportAPIView(APIView):
         exchanges = apply_date(GasExchange.objects.all())
         purchases = apply_date(GasPurchase.objects.all())
         sales = apply_date(NewCylinderSale.objects.all())
-        standalone_accessory_sales = list(
-            apply_date(GasAccessorySale.objects.all())
+        standalone_accessory_sales_queryset = apply_date(
+            GasAccessorySale.objects.all()
         )
+        standalone_accessory_sales = list(standalone_accessory_sales_queryset)
         stocks = GasStock.objects.select_related("location", "brand", "size")
         low_stock_alerts = [
             {
@@ -1329,6 +1330,36 @@ class GasReportAPIView(APIView):
         )["total"] or Decimal("0.00")
         cylinder_sales_total = cylinder_sales + complete_accessory_sales
         purchase_cost = purchases.aggregate(total=Sum("purchase_price"))["total"] or Decimal("0.00")
+        tax_if_excluded = Case(
+            When(tax_included=False, then=F("tax_amount")),
+            default=Value(Decimal("0.00")),
+            output_field=DecimalField(max_digits=14, decimal_places=2),
+        )
+        gross_refill_sales = refills.aggregate(
+            total=Sum(F("total_amount") + tax_if_excluded)
+        )["total"] or Decimal("0.00")
+        gross_exchange_sales = exchanges.aggregate(
+            total=Sum(F("refill_payment") + tax_if_excluded)
+        )["total"] or Decimal("0.00")
+        gross_cylinder_sales = sales.aggregate(
+            total=Sum(
+                F("selling_price") * F("quantity")
+                + F("accessories_total")
+                + tax_if_excluded
+            )
+        )["total"] or Decimal("0.00")
+        standalone_accessory_sales_amount = standalone_accessory_sales_queryset.aggregate(
+            total=Sum(F("subtotal") + tax_if_excluded)
+        )["total"] or Decimal("0.00")
+        standalone_accessory_sales_base = standalone_accessory_sales_queryset.aggregate(
+            total=Sum("subtotal")
+        )["total"] or Decimal("0.00")
+        gas_profit = (
+            refill_sales
+            + exchange_sales
+            + cylinder_sales_total
+            + standalone_accessory_sales_base
+        ) - purchase_cost
 
         return Response({
             "daily": {
@@ -1344,9 +1375,15 @@ class GasReportAPIView(APIView):
                     (sale.subtotal for sale in standalone_accessory_sales),
                     Decimal("0.00"),
                 ),
+                "gross_revenue": (
+                    gross_refill_sales
+                    + gross_exchange_sales
+                    + gross_cylinder_sales
+                    + standalone_accessory_sales_amount
+                ),
                 "purchases": purchases.count(),
                 "purchase_cost": purchase_cost,
-                "gas_profit": refill_sales + exchange_sales + cylinder_sales - purchase_cost,
+                "gas_profit": gas_profit,
                 "cylinders_issued": (
                     GasStockMovement.objects.filter(
                         movement_type__in=[

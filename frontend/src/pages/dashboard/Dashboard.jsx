@@ -267,6 +267,7 @@ export default function Dashboard() {
   const [todayReport, setTodayReport] = useState(null);
   const [todayElectronicsReport, setTodayElectronicsReport] = useState(null);
   const [todayGasReport, setTodayGasReport] = useState(null);
+  const [rangeSalesResult, setRangeSalesResult] = useState(null);
   const [inventory, setInventory] = useState(null);
   const [customerCount, setCustomerCount] = useState(null);
   const [locations, setLocations] = useState([]);
@@ -392,6 +393,47 @@ export default function Dashboard() {
       active = false;
     };
   }, [isCashier, refreshKey, todayKey]);
+
+  useEffect(() => {
+    if (isCashier) return undefined;
+
+    let active = true;
+    const rangeKey = `${dateFrom}|${dateTo}`;
+    const params = {};
+    if (dateFrom) params.date_from = dateFrom;
+    if (dateTo) params.date_to = dateTo;
+
+    Promise.all([
+      api.get("/reports/dashboard/", {
+        params: { ...params, sector: "ELECTRONICS" },
+      }),
+      api.get("/gas/reports/", { params }),
+    ])
+      .then(([electronicsResponse, gasResponse]) => {
+        if (!active) return;
+        setRangeSalesResult({
+          key: rangeKey,
+          electronics: electronicsResponse.data,
+          gas: gasResponse.data,
+          error: "",
+        });
+      })
+      .catch((requestError) => {
+        if (!active) return;
+        setRangeSalesResult({
+          key: rangeKey,
+          electronics: null,
+          gas: null,
+          error: requestError.response?.data?.error ||
+            requestError.response?.data?.detail ||
+            "Sales totals for the selected dates could not be loaded.",
+        });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [dateFrom, dateTo, isCashier, refreshKey]);
 
   useEffect(() => {
     if (isCashier) return undefined;
@@ -544,6 +586,23 @@ export default function Dashboard() {
   const cashierPerformance = report?.cashier_performance || [];
   const gasPaymentBreakdown = report?.gas_payment_breakdown || [];
   const gasCashierPerformance = report?.gas_cashier_performance || [];
+  const rangeKey = `${dateFrom}|${dateTo}`;
+  const rangeSalesLoading = rangeSalesResult?.key !== rangeKey;
+  const rangeSalesError = rangeSalesLoading ? "" : rangeSalesResult?.error || "";
+  const rangeElectronicsReport = rangeSalesLoading
+    ? null
+    : rangeSalesResult?.electronics;
+  const rangeGasReport = rangeSalesLoading ? null : rangeSalesResult?.gas;
+  const rangeElectronicsRevenue = Number(
+    rangeElectronicsReport?.sales?.gross_revenue || 0
+  );
+  const rangeGasRevenue = Number(
+    rangeGasReport?.daily?.gross_revenue || 0
+  );
+  const rangeGrossRevenue = rangeElectronicsRevenue + rangeGasRevenue;
+  const rangeGrossProfit =
+    Number(rangeElectronicsReport?.sales?.gross_profit || 0)
+    + Number(rangeGasReport?.daily?.gas_profit || 0);
   const todayGasSales = (() => {
     const daily = todayGasReport?.daily || {};
     return Number(daily.refill_sales || 0)
@@ -841,6 +900,58 @@ export default function Dashboard() {
           />
         </section>
 
+        <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+          <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-100 px-5 py-4">
+            <div>
+              <h2 className="font-bold text-slate-900">Total sales by date</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Compare electronics and gas sales for the selected period.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <label className="flex items-center gap-2 text-xs text-slate-500">
+                From
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={updateDate(setDateFrom)}
+                  aria-label="Sales totals from date"
+                  className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-500">
+                To
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={updateDate(setDateTo)}
+                  aria-label="Sales totals to date"
+                  className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
+                />
+              </label>
+            </div>
+          </div>
+          {rangeSalesError && (
+            <p role="alert" className="border-b border-red-100 bg-red-50 px-5 py-3 text-sm text-red-700">
+              {rangeSalesError}
+            </p>
+          )}
+          <div className="grid gap-3 p-4 sm:grid-cols-3">
+            {[
+              ["Electronics sales", rangeElectronicsRevenue, "bg-cyan-50", "text-cyan-700"],
+              ["Gas & LPG sales", rangeGasRevenue, "bg-orange-50", "text-orange-700"],
+              ["Combined gross sales", rangeGrossRevenue, "bg-blue-50", "text-blue-700"],
+            ].map(([label, amount, background, color]) => (
+              <div key={label} className={`rounded-xl p-4 ${background}`}>
+                <p className="text-xs font-medium text-slate-600">{label}</p>
+                <p className={`mt-2 text-xl font-bold ${color}`}>
+                  {rangeSalesLoading ? "..." : rangeSalesError ? "—" : money(amount)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+
         <section className="grid items-start gap-5 2xl:grid-cols-12">
           <article className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm 2xl:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
@@ -852,6 +963,10 @@ export default function Dashboard() {
               </div>
               <Link
                 to="/pos"
+                state={{
+                  initialCart: quickCart,
+                  initialLocation: selectedLocation,
+                }}
                 className="inline-flex items-center gap-1 text-sm font-semibold text-blue-700 hover:text-blue-800"
               >
                 Open full POS <ArrowRight size={15} />
@@ -1249,6 +1364,26 @@ export default function Dashboard() {
               </p>
               <p className="mt-1 text-xs font-medium text-slate-600">
                 Inventory value at cost
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-3 border-t border-slate-100 p-4 sm:grid-cols-2">
+            <div className="rounded-xl bg-blue-50/70 p-4">
+              <p className="text-2xl font-bold text-blue-700">
+                {rangeSalesLoading ? "..." : rangeSalesError ? "—" : money(rangeGrossRevenue)}
+              </p>
+              <p className="mt-1 text-xs font-medium text-slate-700">Gross revenue collected</p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Electronics and gas · {dateFrom || "All dates"} to {dateTo || "All dates"}
+              </p>
+            </div>
+            <div className="rounded-xl bg-violet-50/70 p-4">
+              <p className="text-2xl font-bold text-violet-700">
+                {rangeSalesLoading ? "..." : rangeSalesError ? "—" : money(rangeGrossProfit)}
+              </p>
+              <p className="mt-1 text-xs font-medium text-slate-700">Reported profit</p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Electronics gross profit plus gas sales less gas purchases
               </p>
             </div>
           </div>
