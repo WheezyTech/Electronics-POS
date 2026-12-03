@@ -287,6 +287,7 @@ class GasExchangeTests(TestCase):
                     {"payment_method": "CASH", "amount": "400.00"},
                     {
                         "payment_method": "BANK",
+                        "bank_name": "KCB",
                         "amount": "528.00",
                         "transaction_reference": "BANK-123",
                     },
@@ -308,6 +309,43 @@ class GasExchangeTests(TestCase):
         )
         self.assertEqual(response.data["payment_method"], "")
         self.assertEqual(GasPayment.objects.count(), 2)
+        self.assertEqual(response.data["payments"][1]["bank_name"], "KCB")
+        stock.refresh_from_db()
+        self.assertEqual(stock.full_quantity, 0)
+
+    def test_bank_payment_requires_a_bank_and_saves_its_selection(self):
+        stock = GasStock.objects.create(
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            full_quantity=1,
+        )
+        payload = {
+            "location": self.location.pk,
+            "brand": self.brand.pk,
+            "size": self.size.pk,
+            "quantity": 1,
+            "refill_payment": "800.00",
+            "payment_method": "BANK",
+        }
+
+        missing_bank = self.client.post(
+            "/api/gas/exchanges/create_exchange/",
+            payload,
+            format="json",
+        )
+        self.assertEqual(missing_bank.status_code, 400)
+        self.assertIn("bank_name", missing_bank.data[0])
+
+        payload["bank_name"] = "COOP_BANK"
+        response = self.client.post(
+            "/api/gas/exchanges/create_exchange/",
+            payload,
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["bank_name"], "COOP_BANK")
+        self.assertEqual(response.data["payments"][0]["bank_name"], "COOP_BANK")
         stock.refresh_from_db()
         self.assertEqual(stock.full_quantity, 0)
 
@@ -329,7 +367,11 @@ class GasExchangeTests(TestCase):
                 "refill_payment": "800.00",
                 "payments": [
                     {"payment_method": "CASH", "amount": "300.00"},
-                    {"payment_method": "BANK", "amount": "400.00"},
+                    {
+                        "payment_method": "BANK",
+                        "bank_name": "KCB",
+                        "amount": "400.00",
+                    },
                 ],
             },
             format="json",
@@ -360,7 +402,11 @@ class GasExchangeTests(TestCase):
                 "refill_price": "100.00",
                 "payments": [
                     {"payment_method": "CASH", "amount": "40.00"},
-                    {"payment_method": "BANK", "amount": "60.00"},
+                    {
+                        "payment_method": "BANK",
+                        "bank_name": "KCB",
+                        "amount": "60.00",
+                    },
                 ],
             },
             format="json",
@@ -394,7 +440,11 @@ class GasExchangeTests(TestCase):
                 "selling_price": "1000.00",
                 "payments": [
                     {"payment_method": "CASH", "amount": "500.00"},
-                    {"payment_method": "BANK", "amount": "500.00"},
+                    {
+                        "payment_method": "BANK",
+                        "bank_name": "COOP_BANK",
+                        "amount": "500.00",
+                    },
                 ],
             },
             format="json",
@@ -1111,7 +1161,11 @@ class GasAccessoryInventoryTests(TestCase):
                 "items": [{"accessory": regulator.pk, "quantity": 1}],
                 "payments": [
                     {"payment_method": "CASH", "amount": "500.00"},
-                    {"payment_method": "BANK", "amount": "370.00"},
+                    {
+                        "payment_method": "BANK",
+                        "bank_name": "COOP_BANK",
+                        "amount": "370.00",
+                    },
                 ],
             },
             format="json",
@@ -1121,6 +1175,12 @@ class GasAccessoryInventoryTests(TestCase):
         self.assertEqual(response.data["tax_amount"], "120.00")
         self.assertEqual(response.data["total_amount"], "870.00")
         self.assertEqual(GasPayment.objects.count(), 2)
+        bank_payment = next(
+            payment
+            for payment in response.data["payments"]
+            if payment["payment_method"] == "BANK"
+        )
+        self.assertEqual(bank_payment["bank_name"], "COOP_BANK")
         self.assertEqual(
             GasPayment.objects.filter(
                 gas_accessory_sale__isnull=False,

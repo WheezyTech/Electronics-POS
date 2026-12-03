@@ -294,6 +294,7 @@ class SalesHistoryReportTests(APITestCase):
         GasPayment.objects.create(
             gas_refill=refill,
             payment_method=GasPayment.PaymentMethod.BANK,
+            bank_name="KCB",
             amount="150.00",
             received_by=self.cashier,
             created_at=self.created_at,
@@ -323,6 +324,14 @@ class SalesHistoryReportTests(APITestCase):
         self.assertEqual(
             {payment["method"] for payment in gas["payments"]},
             {"CASH", "BANK"},
+        )
+        self.assertEqual(
+            next(
+                payment["bank_name"]
+                for payment in gas["payments"]
+                if payment["method"] == "BANK"
+            ),
+            "KCB",
         )
         self.assertTrue(all("customer_name" not in row for row in transactions))
         self.assertNotIn(

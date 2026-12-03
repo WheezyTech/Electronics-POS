@@ -30,7 +30,9 @@ const money = (value) =>
 
 const number = (value) => Number(value || 0).toLocaleString("en-KE");
 const collectedByMethod = (rows, method) =>
-  Number(rows?.find((row) => row.payment_method === method)?.collected || 0);
+  Number(rows
+    ?.filter((row) => row.payment_method === method)
+    .reduce((total, row) => total + Number(row.collected || 0), 0) || 0);
 
 const dateKey = (date) => {
   const year = date.getFullYear();
@@ -1301,7 +1303,7 @@ export default function Dashboard() {
                 </h3>
                 <HorizontalBarChart
                   data={gasPaymentBreakdown}
-                  labelKey="payment_method"
+                  labelKey="payment_method_label"
                   valueKey="collected"
                   chartLabel="Gas collected sales by payment method"
                   formatValue={money}

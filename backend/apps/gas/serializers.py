@@ -7,7 +7,7 @@ from .models import (
     GasRefill, GasRefillItem, GasExchange, GasPurchase, CylinderDeposit, GasPayment,
     GasAccessory, GasAccessoryStock, GasAccessoryStockMovement,
     GasAccessorySale, GasAccessorySaleItem, GasCylinderSaleAccessory,
-    NewCylinderSale, NewCylinderSaleAccessory,
+    NewCylinderSale, NewCylinderSaleAccessory, GasBank,
 )
 
 
@@ -49,6 +49,7 @@ class GasPaymentSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "payment_method",
+            "bank_name",
             "amount",
             "transaction_reference",
             "created_at",
@@ -59,6 +60,11 @@ class GasPaymentSerializer(serializers.ModelSerializer):
 class GasPaymentInputSerializer(serializers.Serializer):
     payment_method = serializers.ChoiceField(
         choices=GasPayment.PaymentMethod.choices
+    )
+    bank_name = serializers.ChoiceField(
+        choices=GasBank.choices,
+        required=False,
+        allow_blank=True,
     )
     amount = serializers.DecimalField(
         max_digits=14,
@@ -72,6 +78,20 @@ class GasPaymentInputSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
+        if (
+            attrs["payment_method"] == GasPayment.PaymentMethod.BANK
+            and not attrs.get("bank_name")
+        ):
+            raise serializers.ValidationError({
+                "bank_name": "Select KCB or Co-op Bank for a bank payment."
+            })
+        if (
+            attrs["payment_method"] != GasPayment.PaymentMethod.BANK
+            and attrs.get("bank_name")
+        ):
+            raise serializers.ValidationError({
+                "bank_name": "Select a bank only when the payment method is Bank."
+            })
         if (
             attrs["payment_method"] == GasPayment.PaymentMethod.MPESA
             and not attrs.get("transaction_reference", "").strip()

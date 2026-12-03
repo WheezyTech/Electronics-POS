@@ -25,6 +25,7 @@ from apps.gas.models import (
     GasExchange,
     GasPayment,
     GasRefill,
+    GasBank,
     NewCylinderSale,
 )
 
@@ -274,12 +275,14 @@ class DashboardOverviewAPIView(APIView):
                 | Q(cylinder_sale__created_at__date__lte=date_to)
                 | Q(gas_accessory_sale__created_at__date__lte=date_to)
             )
-        gas_payment_totals = gas_payments.values("payment_method").annotate(
+        gas_payment_totals = gas_payments.values(
+            "payment_method", "bank_name"
+        ).annotate(
             collected=Coalesce(Sum("amount"), ZERO),
             transactions=Count("id"),
         )
         gas_payment_breakdown = {
-            row["payment_method"]: {
+            (row["payment_method"], row["bank_name"]): {
                 "collected": row["collected"],
                 "transactions": row["transactions"],
             }
@@ -326,17 +329,27 @@ class DashboardOverviewAPIView(APIView):
                     default=Value("Not recorded"),
                     output_field=CharField(),
                 ),
+                payment_bank_label=Case(
+                    When(
+                        payment_method=GasPayment.PaymentMethod.BANK,
+                        then=F("bank_name"),
+                    ),
+                    default=Value(""),
+                    output_field=CharField(),
+                ),
             )
             rows = transactions_with_balance.values(
-                "payment_method_label"
+                "payment_method_label", "payment_bank_label"
             ).annotate(
                 collected=Coalesce(Sum("unallocated"), ZERO),
                 transactions=Count("id"),
             )
             for row in rows:
                 method = row["payment_method_label"]
+                bank_name = row["payment_bank_label"]
+                key = (method, bank_name)
                 totals_for_method = gas_payment_breakdown.setdefault(
-                    method,
+                    key,
                     {
                         "collected": Decimal("0.00"),
                         "transactions": 0,
@@ -441,10 +454,18 @@ class DashboardOverviewAPIView(APIView):
             "gas_payment_breakdown": [
                 {
                     "payment_method": method,
+                    "bank_name": bank_name,
+                    "payment_method_label": (
+                        f"Bank · {dict(GasBank.choices).get(bank_name, bank_name)}"
+                        if method == GasPayment.PaymentMethod.BANK and bank_name
+                        else "Bank (not specified)"
+                        if method == GasPayment.PaymentMethod.BANK
+                        else dict(GasPayment.PaymentMethod.choices).get(method, method)
+                    ),
                     "collected": str(values["collected"]),
                     "transactions": values["transactions"],
                 }
-                for method, values in sorted(gas_payment_breakdown.items())
+                for (method, bank_name), values in sorted(gas_payment_breakdown.items())
             ],
             "daily_sales": [
                 {
@@ -705,6 +726,11 @@ class SalesHistoryReportAPIView(APIView):
                 "payments": [
                     {
                         "method": payment.payment_method,
+                        "bank_name": (
+                            "COOP_BANK"
+                            if payment.payment_method == "BANK"
+                            else ""
+                        ),
                         "amount": str(payment.amount),
                     }
                     for payment in sale.payments.all()
@@ -775,6 +801,7 @@ class SalesHistoryReportAPIView(APIView):
                 payments = [
                     {
                         "method": payment.payment_method,
+                        "bank_name": payment.bank_name,
                         "amount": str(payment.amount),
                     }
                     for payment in sale.payments.all()
@@ -782,6 +809,7 @@ class SalesHistoryReportAPIView(APIView):
                 if not payments and amount:
                     payments = [{
                         "method": sale.payment_method or "Not recorded",
+                        "bank_name": sale.bank_name,
                         "amount": str(amount),
                     }]
 

@@ -80,6 +80,7 @@ def validate_gas_payments(data, amount_due):
             })
         payment_data = [{
             "payment_method": payment_method,
+            "bank_name": data.get("bank_name", ""),
             "amount": amount_due,
             "transaction_reference": data.get("transaction_reference", ""),
         }]
@@ -125,6 +126,7 @@ def save_gas_payments(transaction, payments, user):
             **{
                 transaction_field: transaction,
                 "payment_method": payment["payment_method"],
+                "bank_name": payment.get("bank_name", ""),
                 "amount": payment["amount"],
                 "transaction_reference": payment.get(
                     "transaction_reference", ""
@@ -138,15 +140,17 @@ def legacy_payment_fields(data, payments):
     if payments is None:
         return (
             data.get("payment_method", ""),
+            data.get("bank_name", ""),
             data.get("transaction_reference", ""),
         )
     if len(payments) == 1:
         payment = payments[0]
         return (
             payment["payment_method"],
+            payment.get("bank_name", ""),
             payment.get("transaction_reference", ""),
         )
-    return "", ""
+    return "", "", ""
 
 
 @transaction.atomic
@@ -665,7 +669,7 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
         tax_rate, tax_amount, tax_included = get_transaction_tax(total)
         amount_due = total if tax_included else total + tax_amount
         payments = validate_gas_payments(data, amount_due)
-        payment_method, transaction_reference = legacy_payment_fields(
+        payment_method, bank_name, transaction_reference = legacy_payment_fields(
             data,
             payments,
         )
@@ -686,6 +690,7 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
             tax_amount=tax_amount,
             tax_included=tax_included,
             payment_method=payment_method,
+            bank_name=bank_name,
             transaction_reference=transaction_reference,
             recorded_by=request.user,
         )
@@ -768,7 +773,7 @@ class ExchangeViewSet(viewsets.ReadOnlyModelViewSet):
         tax_rate, tax_amount, tax_included = get_transaction_tax(refill_payment)
         amount_due = refill_payment if tax_included else refill_payment + tax_amount
         payments = validate_gas_payments(data, amount_due)
-        payment_method, transaction_reference = legacy_payment_fields(
+        payment_method, bank_name, transaction_reference = legacy_payment_fields(
             data,
             payments,
         )
@@ -785,6 +790,7 @@ class ExchangeViewSet(viewsets.ReadOnlyModelViewSet):
             tax_amount=tax_amount,
             tax_included=tax_included,
             payment_method=payment_method,
+            bank_name=bank_name,
             transaction_reference=transaction_reference,
             recorded_by=request.user,
         )
@@ -1031,7 +1037,7 @@ class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
         tax_rate, tax_amount, tax_included = get_transaction_tax(gross_total)
         amount_due = gross_total if tax_included else gross_total + tax_amount
         payments = validate_gas_payments(data, amount_due)
-        payment_method, transaction_reference = legacy_payment_fields(
+        payment_method, bank_name, transaction_reference = legacy_payment_fields(
             data,
             payments,
         )
@@ -1056,6 +1062,7 @@ class NewCylinderSaleViewSet(viewsets.ReadOnlyModelViewSet):
             customer_phone=data.get("customer_phone", ""),
             accessories=data.get("accessories", []),
             payment_method=payment_method,
+            bank_name=bank_name,
             transaction_reference=transaction_reference,
             recorded_by=request.user,
         )
@@ -1225,7 +1232,7 @@ class GasAccessorySaleViewSet(viewsets.ReadOnlyModelViewSet):
         tax_rate, tax_amount, tax_included = get_transaction_tax(subtotal)
         amount_due = subtotal if tax_included else subtotal + tax_amount
         payments = validate_gas_payments(data, amount_due)
-        payment_method, transaction_reference = legacy_payment_fields(data, payments)
+        payment_method, bank_name, transaction_reference = legacy_payment_fields(data, payments)
         sale = GasAccessorySale.objects.create(
             reference=reference("GAS"),
             location=location,
@@ -1236,6 +1243,7 @@ class GasAccessorySaleViewSet(viewsets.ReadOnlyModelViewSet):
             tax_amount=tax_amount,
             tax_included=tax_included,
             payment_method=payment_method,
+            bank_name=bank_name,
             transaction_reference=transaction_reference,
             recorded_by=request.user,
         )

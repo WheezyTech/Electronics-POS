@@ -12,16 +12,28 @@ const paymentOptions = [
   ["CARD", "Card"],
   ["OTHER", "Other"],
 ];
+const bankOptions = [
+  ["KCB", "KCB"],
+  ["COOP_BANK", "Co-op Bank"],
+];
+const paymentMethodLabel = (paymentMethod, bankName) => {
+  const method = paymentOptions.find(([value]) => value === paymentMethod)?.[1] || paymentMethod;
+  if (paymentMethod !== "BANK") return method;
+  const bank = bankOptions.find(([value]) => value === bankName)?.[1];
+  return bank ? `Bank · ${bank}` : "Bank (not specified)";
+};
 const paymentDetails = (sale) => {
   if (sale.payments?.length) {
     return sale.payments.map((payment) => ({
       payment_method: payment.payment_method,
+      bank_name: payment.bank_name,
       amount: Number(payment.amount || 0),
     }));
   }
   if (!sale.payment_method) return [];
   return [{
     payment_method: sale.payment_method,
+    bank_name: sale.bank_name,
     amount: Number(sale.total_amount || 0),
   }];
 };
@@ -36,6 +48,7 @@ const accessoryTypes = [
 const newPayment = (method = "CASH", amount = "0.00") => ({
   id: `${Date.now()}-${Math.random()}`,
   payment_method: method,
+  bank_name: "",
   amount,
   transaction_reference: "",
 });
@@ -85,6 +98,7 @@ function accessoryReceipt(sale) {
     payments: (sale.payments || []).map((payment) => ({
       id: payment.id,
       payment_method: payment.payment_method,
+      bank_name: payment.bank_name,
       amount: payment.amount,
       transaction_reference: payment.transaction_reference,
     })),
@@ -126,6 +140,7 @@ export default function GasAccessoriesPanel({
     customer_name: "",
     customer_phone: "",
     payment_method: "CASH",
+    bank_name: "",
     transaction_reference: "",
   });
   const [saleItems, setSaleItems] = useState([{ accessory: "", quantity: "1" }]);
@@ -243,8 +258,9 @@ export default function GasAccessoriesPanel({
     setError("");
     let payments;
     if (splitMode) {
-      payments = splitPayments.map(({ payment_method, amount, transaction_reference }) => ({
+      payments = splitPayments.map(({ payment_method, bank_name, amount, transaction_reference }) => ({
         payment_method,
+        bank_name: bank_name || "",
         amount: Number(amount || 0),
         transaction_reference: transaction_reference.trim(),
       }));
@@ -267,6 +283,14 @@ export default function GasAccessoriesPanel({
         setError("Enter the M-Pesa transaction reference for each M-Pesa payment.");
         return;
       }
+      if (payments.some(
+        (payment) =>
+          (payment.payment_method === "BANK" && !payment.bank_name) ||
+          (payment.payment_method !== "BANK" && payment.bank_name)
+      )) {
+        setError("Select KCB or Co-op Bank for every bank payment.");
+        return;
+      }
     }
     const recorded = await runRequest(
       () => api.post("/gas/accessory-sales/create_sale/", {
@@ -281,6 +305,7 @@ export default function GasAccessoriesPanel({
           ? { payments }
           : {
               payment_method: sale.payment_method,
+              bank_name: sale.bank_name,
               transaction_reference: sale.transaction_reference,
             }),
       }),
@@ -294,6 +319,7 @@ export default function GasAccessoriesPanel({
         customer_name: "",
         customer_phone: "",
         transaction_reference: "",
+        bank_name: "",
       }));
     }
   };
@@ -486,11 +512,15 @@ export default function GasAccessoriesPanel({
               {splitMode ? (
                 <div className="mt-3 space-y-3">
                   {splitPayments.map((payment) => (
-                    <div key={payment.id} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
-                      <select value={payment.payment_method} onChange={(event) => setSplitPayments((current) => current.map((row) => row.id === payment.id ? { ...row, payment_method: event.target.value } : row))} className="rounded-lg border p-2.5">
+                    <div key={payment.id} className="grid gap-2 sm:grid-cols-[1.4fr_1fr_1fr_1fr_auto]">
+                      <select value={payment.payment_method} onChange={(event) => setSplitPayments((current) => current.map((row) => row.id === payment.id ? { ...row, payment_method: event.target.value, bank_name: event.target.value === "BANK" ? row.bank_name : "" } : row))} className="rounded-lg border p-2.5">
                         {paymentOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                       </select>
                       <input type="number" min="0.01" step="0.01" value={payment.amount} onChange={(event) => setSplitPayments((current) => current.map((row) => row.id === payment.id ? { ...row, amount: event.target.value } : row))} className="rounded-lg border p-2.5" aria-label="Payment amount" />
+                      {payment.payment_method === "BANK" && <select required value={payment.bank_name} onChange={(event) => setSplitPayments((current) => current.map((row) => row.id === payment.id ? { ...row, bank_name: event.target.value } : row))} className="rounded-lg border p-2.5" aria-label="Bank">
+                        <option value="">Select bank</option>
+                        {bankOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                      </select>}
                       {payment.payment_method !== "CASH" && <input required={payment.payment_method === "MPESA"} value={payment.transaction_reference} onChange={(event) => setSplitPayments((current) => current.map((row) => row.id === payment.id ? { ...row, transaction_reference: event.target.value } : row))} className="rounded-lg border p-2.5" placeholder="Transaction reference" />}
                       {splitPayments.length > 1 && <button type="button" onClick={() => setSplitPayments((current) => current.filter((row) => row.id !== payment.id))} className="px-2 text-sm text-red-700">Remove</button>}
                     </div>
@@ -503,10 +533,16 @@ export default function GasAccessoriesPanel({
               ) : (
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <label className="text-sm">Payment method
-                    <select required value={sale.payment_method} onChange={(event) => changeField(setSale, "payment_method", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5">
+                    <select required value={sale.payment_method} onChange={(event) => setSale((current) => ({ ...current, payment_method: event.target.value, bank_name: event.target.value === "BANK" ? current.bank_name : "" }))} className="mt-1 w-full rounded-lg border p-2.5">
                       {paymentOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
+                  {sale.payment_method === "BANK" && <label className="text-sm">Bank
+                    <select required value={sale.bank_name} onChange={(event) => changeField(setSale, "bank_name", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5">
+                    <option value="">Select bank</option>
+                    {bankOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>}
                   {sale.payment_method !== "CASH" && <label className="text-sm">Transaction reference
                     <input required={sale.payment_method === "MPESA"} value={sale.transaction_reference} onChange={(event) => changeField(setSale, "transaction_reference", event.target.value)} className="mt-1 w-full rounded-lg border p-2.5" />
                   </label>}
@@ -576,7 +612,7 @@ export default function GasAccessoriesPanel({
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr>{["Date", "Reference", "Location", "Items", "Total", "Payment / amount", "Actions"].map((heading) => <th key={heading} className="whitespace-nowrap px-4 py-3">{heading}</th>)}</tr></thead>
-            <tbody>{sales.map((item) => <tr key={item.id} className="border-t border-slate-100 transition hover:bg-slate-50"><td className="whitespace-nowrap px-4 py-3">{new Date(item.created_at).toLocaleString()}</td><td className="px-4 py-3 font-medium text-slate-800">{item.reference}</td><td className="px-4 py-3">{item.location_name}</td><td className="max-w-sm px-4 py-3">{(item.items || []).map((line) => `${line.accessory_name} × ${line.quantity}`).join(", ")}</td><td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">{money(item.total_amount)}</td><td className="px-4 py-3">{paymentDetails(item).length ? <div className="space-y-1">{paymentDetails(item).map((payment, index) => <div key={`${payment.payment_method}-${index}`} className="whitespace-nowrap">{paymentOptions.find(([value]) => value === payment.payment_method)?.[1] || payment.payment_method} · <span className="font-semibold">{money(payment.amount)}</span></div>)}</div> : "—"}</td><td className="px-4 py-3"><button type="button" onClick={() => setReceiptSale(accessoryReceipt(item))} className="whitespace-nowrap rounded-lg px-2 py-1 font-medium text-blue-700 transition hover:bg-blue-50">Print receipt</button></td></tr>)}
+            <tbody>{sales.map((item) => <tr key={item.id} className="border-t border-slate-100 transition hover:bg-slate-50"><td className="whitespace-nowrap px-4 py-3">{new Date(item.created_at).toLocaleString()}</td><td className="px-4 py-3 font-medium text-slate-800">{item.reference}</td><td className="px-4 py-3">{item.location_name}</td><td className="max-w-sm px-4 py-3">{(item.items || []).map((line) => `${line.accessory_name} × ${line.quantity}`).join(", ")}</td><td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">{money(item.total_amount)}</td><td className="px-4 py-3">{paymentDetails(item).length ? <div className="space-y-1">{paymentDetails(item).map((payment, index) => <div key={`${payment.payment_method}-${index}`} className="whitespace-nowrap">            {paymentMethodLabel(payment.payment_method, payment.bank_name)} · <span className="font-semibold">{money(payment.amount)}</span></div>)}</div> : "—"}</td><td className="px-4 py-3"><button type="button" onClick={() => setReceiptSale(accessoryReceipt(item))} className="whitespace-nowrap rounded-lg px-2 py-1 font-medium text-blue-700 transition hover:bg-blue-50">Print receipt</button></td></tr>)}
               {!sales.length && <tr><td colSpan="7" className="px-4 py-4 text-slate-500">No standalone accessory sales yet.</td></tr>}
             </tbody>
           </table>

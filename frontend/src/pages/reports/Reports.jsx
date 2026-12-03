@@ -30,8 +30,13 @@ const formatDateTime = (value) =>
     timeStyle: "medium"
   });
 
-const paymentLabel = (method) => ({
+const paymentLabel = (method, bankName) => ({
+  BANK: bankName
+    ? `Bank · ${{ KCB: "KCB", COOP_BANK: "Co-op Bank" }[bankName] || bankName}`
+    : "Bank (not specified)",
   MPESA: "M-Pesa",
+  CASH: "Cash",
+  CARD: "Card",
   NOT_RECORDED: "Not recorded"
 }[method] || method);
 
@@ -301,7 +306,7 @@ export default function Reports() {
         .join("<br>");
       const payments = transaction.payments
         .map((payment) =>
-          `${escapeHtml(paymentLabel(payment.method))} · ${escapeHtml(money(payment.amount))}`
+          `${escapeHtml(paymentLabel(payment.method, payment.bank_name))} · ${escapeHtml(money(payment.amount))}`
         )
         .join("<br>");
 
@@ -576,7 +581,7 @@ export default function Reports() {
                         <td className="p-2">
                           {transaction.payments.map((payment, index) => (
                             <div key={`${payment.method}-${index}`}>
-                              {paymentLabel(payment.method)} · {money(payment.amount)}
+                              {paymentLabel(payment.method, payment.bank_name)} · {money(payment.amount)}
                             </div>
                           ))}
                         </td>

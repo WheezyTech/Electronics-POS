@@ -17,6 +17,15 @@ const money = (value) =>
     minimumFractionDigits: 2,
   }).format(Number(value || 0));
 
+const paymentLabel = (payment) => {
+  if (payment.payment_method !== "BANK") return payment.payment_method;
+  const bank = {
+    KCB: "KCB",
+    COOP_BANK: "Co-op Bank",
+  }[payment.bank_name];
+  return bank ? `Bank · ${bank}` : "Bank";
+};
+
 const dateTime = (value) => {
   if (!value) return "—";
 
@@ -86,7 +95,7 @@ function thermalReceiptText(sale) {
     "PAYMENT(S)"
   );
   (sale.payments || []).forEach((payment) => {
-    lines.push(`${payment.payment_method}: ${money(payment.amount)}`);
+    lines.push(`${paymentLabel(payment)}: ${money(payment.amount)}`);
   });
   lines.push("", "THANK YOU FOR SHOPPING WITH US", "");
 
@@ -591,7 +600,7 @@ export default function ReceiptPreview({ sale, onClose, autoPrint = false }) {
           {(sale.payments || []).map((payment) => (
             <div key={payment.id} className="mt-1">
               <div className="flex justify-between gap-2">
-                <span>{payment.payment_method}</span>
+                <span>{paymentLabel(payment)}</span>
                 <span>{money(payment.amount)}</span>
               </div>
 

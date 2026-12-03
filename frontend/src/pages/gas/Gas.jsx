@@ -31,10 +31,21 @@ const paymentOptions = [
   ["CARD", "Card"],
   ["OTHER", "Other"],
 ];
+const bankOptions = [
+  ["KCB", "KCB"],
+  ["COOP_BANK", "Co-op Bank"],
+];
+const paymentMethodLabel = (paymentMethod, bankName) => {
+  const method = paymentOptions.find(([value]) => value === paymentMethod)?.[1] || paymentMethod;
+  if (paymentMethod !== "BANK") return method;
+  const bank = bankOptions.find(([value]) => value === bankName)?.[1];
+  return bank ? `Bank · ${bank}` : "Bank (not specified)";
+};
 const transactionPaymentDetails = (transaction) => {
   if (transaction.payments?.length) {
     return transaction.payments.map((payment) => ({
       payment_method: payment.payment_method,
+      bank_name: payment.bank_name,
       amount: Number(payment.amount || 0),
       transaction_reference: payment.transaction_reference,
     }));
@@ -53,6 +64,7 @@ const transactionPaymentDetails = (transaction) => {
     : Number(transaction.tax_amount || 0);
   return [{
     payment_method: transaction.payment_method,
+    bank_name: transaction.bank_name,
     amount: baseAmount + taxAmount,
     transaction_reference: transaction.transaction_reference,
   }];
@@ -67,7 +79,7 @@ const PaymentMethodBadges = ({ transaction }) => {
               key={`${payment.payment_method}-${index}`}
               className="rounded bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600"
             >
-              {paymentOptions.find(([value]) => value === payment.payment_method)?.[1] || payment.payment_method}
+              {paymentMethodLabel(payment.payment_method, payment.bank_name)}
               {" · "}
               {money(payment.amount)}
             </span>
@@ -80,6 +92,7 @@ const buildSplitPayments = (enabled, payments, total) => {
   if (!enabled) return { payments: undefined };
   const normalized = payments.map((payment) => ({
     payment_method: payment.payment_method,
+    bank_name: payment.bank_name || "",
     amount: Number(payment.amount || 0),
     transaction_reference: payment.transaction_reference.trim(),
   }));
@@ -98,11 +111,19 @@ const buildSplitPayments = (enabled, payments, total) => {
   )) {
     return { error: "Enter the M-Pesa transaction reference for each M-Pesa payment." };
   }
+  if (normalized.some(
+    (payment) =>
+      (payment.payment_method === "BANK" && !payment.bank_name) ||
+      (payment.payment_method !== "BANK" && payment.bank_name)
+  )) {
+    return { error: "Select KCB or Co-op Bank for every bank payment." };
+  }
   return { payments: normalized };
 };
 const createPaymentRow = (paymentMethod = "CASH", amount = "0.00", transactionReference = "") => ({
   id: `${Date.now()}-${Math.random()}`,
   payment_method: paymentMethod,
+  bank_name: "",
   amount,
   transaction_reference: transactionReference,
 });
@@ -193,11 +214,13 @@ const buildGasReceipt = (transaction, label) => {
     payments: transaction.payments?.length ? transaction.payments.map((payment) => ({
       id: payment.id,
       payment_method: payment.payment_method,
+      bank_name: payment.bank_name,
       amount: payment.amount,
       transaction_reference: payment.transaction_reference,
     })) : transaction.payment_method ? [{
       id: `${transaction.reference}-payment`,
       payment_method: transaction.payment_method,
+      bank_name: transaction.bank_name,
       amount: transaction.tax_included
         ? total
         : String(Number(total) + Number(transaction.tax_amount || 0)),
@@ -250,10 +273,10 @@ export default function Gas() {
     notes: "", reference: "",
   });
 
-  const [refill, setRefill] = useState({ location: "", brand: "", customer_brand: "", size: "", quantity: "1", refill_price: "", payment_method: "", customer_name: "", customer_phone: "", transaction_reference: "" });
+  const [refill, setRefill] = useState({ location: "", brand: "", customer_brand: "", size: "", quantity: "1", refill_price: "", payment_method: "", bank_name: "", customer_name: "", customer_phone: "", transaction_reference: "" });
   const [additionalRefills, setAdditionalRefills] = useState([]);
-  const [exchange, setExchange] = useState({ location: "", brand: "", size: "", quantity: "1", refill_payment: "", payment_method: "", customer_name: "", customer_phone: "", transaction_reference: "" });
-  const [sale, setSale] = useState({ location: "", brand: "", size: "", status: "FULL", quantity: "1", selling_price: "", deposit_amount: "", includes_gas: true, payment_method: "", customer_name: "", customer_phone: "", transaction_reference: "", accessories: "" });
+  const [exchange, setExchange] = useState({ location: "", brand: "", size: "", quantity: "1", refill_payment: "", payment_method: "", bank_name: "", customer_name: "", customer_phone: "", transaction_reference: "" });
+  const [sale, setSale] = useState({ location: "", brand: "", size: "", status: "FULL", quantity: "1", selling_price: "", deposit_amount: "", includes_gas: true, payment_method: "", bank_name: "", customer_name: "", customer_phone: "", transaction_reference: "", accessories: "" });
   const [refillSplitMode, setRefillSplitMode] = useState(false);
   const [refillPayments, setRefillPayments] = useState([createPaymentRow()]);
   const [exchangeSplitMode, setExchangeSplitMode] = useState(false);
@@ -352,13 +375,17 @@ export default function Gas() {
       : transaction.payment_method
         ? [{
             payment_method: transaction.payment_method,
+            bank_name: transaction.bank_name || "",
             amount: totalDue,
           }]
         : [{ payment_method: "NOT_RECORDED", amount: totalDue }];
 
     payments.forEach((payment) => {
-      gasSalesByPaymentMethod[payment.payment_method] =
-        (gasSalesByPaymentMethod[payment.payment_method] || 0)
+      const methodKey = payment.payment_method === "BANK"
+        ? `BANK_${payment.bank_name || "UNSPECIFIED"}`
+        : payment.payment_method;
+      gasSalesByPaymentMethod[methodKey] =
+        (gasSalesByPaymentMethod[methodKey] || 0)
         + Number(payment.amount || 0);
     });
   });
@@ -856,7 +883,9 @@ export default function Gas() {
                 </div>
                 <PaymentFields
                   paymentMethod={refill.payment_method}
-                  onPaymentMethodChange={(value) => setRefill({...refill, payment_method: value})}
+                  onPaymentMethodChange={(value) => setRefill({...refill, payment_method: value, bank_name: value === "BANK" ? refill.bank_name : ""})}
+                  bankName={refill.bank_name}
+                  onBankNameChange={(value) => setRefill({...refill, bank_name: value})}
                   transactionReference={refill.transaction_reference}
                   onTransactionReferenceChange={(value) => setRefill({...refill, transaction_reference: value})}
                   splitMode={refillSplitMode}
@@ -979,7 +1008,9 @@ export default function Gas() {
                 </div>
                 <PaymentFields
                   paymentMethod={exchange.payment_method}
-                  onPaymentMethodChange={(value) => setExchange({...exchange, payment_method: value})}
+                  onPaymentMethodChange={(value) => setExchange({...exchange, payment_method: value, bank_name: value === "BANK" ? exchange.bank_name : ""})}
+                  bankName={exchange.bank_name}
+                  onBankNameChange={(value) => setExchange({...exchange, bank_name: value})}
                   transactionReference={exchange.transaction_reference}
                   onTransactionReferenceChange={(value) => setExchange({...exchange, transaction_reference: value})}
                   splitMode={exchangeSplitMode}
@@ -1086,7 +1117,9 @@ export default function Gas() {
             <Input required={false} label="Deposit (optional)" type="number" value={sale.deposit_amount} onChange={(v) => setSale({...sale, deposit_amount: v})}/>
             <PaymentFields
               paymentMethod={sale.payment_method}
-              onPaymentMethodChange={(value) => setSale({...sale, payment_method: value})}
+              onPaymentMethodChange={(value) => setSale({...sale, payment_method: value, bank_name: value === "BANK" ? sale.bank_name : ""})}
+              bankName={sale.bank_name}
+              onBankNameChange={(value) => setSale({...sale, bank_name: value})}
               transactionReference={sale.transaction_reference}
               onTransactionReferenceChange={(value) => setSale({...sale, transaction_reference: value})}
               splitMode={saleSplitMode}
@@ -1384,7 +1417,14 @@ export default function Gas() {
                     <p className="text-sm font-medium text-slate-500">
                       {method === "NOT_RECORDED"
                         ? "Payment not recorded"
-                        : paymentOptions.find(([value]) => value === method)?.[1] || method}
+                        : method.startsWith("BANK_")
+                          ? paymentMethodLabel(
+                              "BANK",
+                              method.slice("BANK_".length) === "UNSPECIFIED"
+                                ? ""
+                                : method.slice("BANK_".length)
+                            )
+                          : paymentMethodLabel(method)}
                     </p>
                     <p className="mt-2 text-xl font-bold text-slate-900">{money(amount)}</p>
                   </div>
@@ -1613,7 +1653,7 @@ export default function Gas() {
                   <div className="mt-1 space-y-1 text-sm text-slate-900">
                     {transactionPaymentDetails(selectedGasSale.data).map((payment, index) => (
                       <p key={`${payment.payment_method}-${index}`}>
-                        {paymentOptions.find(([value]) => value === payment.payment_method)?.[1] || payment.payment_method}
+                        {paymentMethodLabel(payment.payment_method, payment.bank_name)}
                         {" — "}
                         <span className="font-semibold">{money(payment.amount)}</span>
                       </p>
@@ -1689,6 +1729,8 @@ export default function Gas() {
 function PaymentFields({
   paymentMethod,
   onPaymentMethodChange,
+  bankName,
+  onBankNameChange,
   transactionReference,
   onTransactionReferenceChange,
   splitMode,
@@ -1735,11 +1777,23 @@ function PaymentFields({
                 value={payment.payment_method}
                 onChange={(value) => onPaymentsChange((current) =>
                   current.map((item) => item.id === payment.id
-                    ? { ...item, payment_method: value }
+                    ? { ...item, payment_method: value, bank_name: value === "BANK" ? item.bank_name : "" }
                     : item)
                 )}
                 options={paymentOptions}
               />
+              {payment.payment_method === "BANK" && (
+                <Select
+                  label="Bank"
+                  value={payment.bank_name}
+                  onChange={(value) => onPaymentsChange((current) =>
+                    current.map((item) => item.id === payment.id
+                      ? { ...item, bank_name: value }
+                      : item)
+                  )}
+                  options={bankOptions}
+                />
+              )}
               <Input
                 label="Amount (KSh)"
                 type="number"
@@ -1813,6 +1867,14 @@ function PaymentFields({
             onChange={onPaymentMethodChange}
             options={paymentOptions}
           />
+          {paymentMethod === "BANK" && (
+            <Select
+              label="Bank"
+              value={bankName}
+              onChange={onBankNameChange}
+              options={bankOptions}
+            />
+          )}
           {paymentMethod && paymentMethod !== "CASH" && (
             <Input
               label={`Payment reference${paymentMethod === "MPESA" ? " (required)" : " (optional)"}`}

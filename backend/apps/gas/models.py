@@ -11,6 +11,11 @@ from apps.purchases.models import Supplier
 from apps.products.models import Product
 
 
+class GasBank(models.TextChoices):
+    KCB = "KCB", "KCB"
+    COOP_BANK = "COOP_BANK", "Co-op Bank"
+
+
 class GasBrand(models.Model):
     name = models.CharField(max_length=100, unique=True)
     is_active = models.BooleanField(default=True)
@@ -274,6 +279,9 @@ class GasRefill(models.Model):
     payment_method = models.CharField(
         max_length=20, choices=PaymentMethod.choices, blank=True, default=""
     )
+    bank_name = models.CharField(
+        max_length=20, choices=GasBank.choices, blank=True, default=""
+    )
     transaction_reference = models.CharField(max_length=100, blank=True)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -320,6 +328,9 @@ class GasExchange(models.Model):
         choices=GasRefill.PaymentMethod.choices,
         blank=True,
         default="",
+    )
+    bank_name = models.CharField(
+        max_length=20, choices=GasBank.choices, blank=True, default=""
     )
     transaction_reference = models.CharField(max_length=100, blank=True)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
@@ -376,6 +387,9 @@ class NewCylinderSale(models.Model):
         blank=True,
         default="",
     )
+    bank_name = models.CharField(
+        max_length=20, choices=GasBank.choices, blank=True, default=""
+    )
     transaction_reference = models.CharField(max_length=100, blank=True)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -393,6 +407,9 @@ class GasPayment(models.Model):
         CARD = "CARD", "Card"
         OTHER = "OTHER", "Other"
 
+    bank_name = models.CharField(
+        max_length=20, choices=GasBank.choices, blank=True, default=""
+    )
     gas_refill = models.ForeignKey(
         GasRefill,
         on_delete=models.CASCADE,
@@ -465,6 +482,9 @@ class GasAccessorySale(models.Model):
         choices=GasRefill.PaymentMethod.choices,
         blank=True,
         default="",
+    )
+    bank_name = models.CharField(
+        max_length=20, choices=GasBank.choices, blank=True, default=""
     )
     transaction_reference = models.CharField(max_length=100, blank=True)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
