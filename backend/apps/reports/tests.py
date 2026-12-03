@@ -223,3 +223,119 @@ class DashboardRefundAccountingTests(APITestCase):
             response.data["cashier_performance"][0]["cashier"],
             self.cashier.username,
         )
+
+
+class SalesHistoryReportTests(APITestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.manager = user_model.objects.create_user(
+            username="sales-report-manager",
+            email="sales-report-manager@example.com",
+            password="test-password",
+            role="STORE_MANAGER",
+        )
+        self.cashier = user_model.objects.create_user(
+            username="sales-report-cashier",
+            email="sales-report-cashier@example.com",
+            password="test-password",
+            role="CASHIER",
+        )
+        self.location = StockLocation.objects.create(
+            name="Sales report store",
+            code="SALES-REPORT",
+        )
+        self.created_at = timezone.now()
+        self.report_date = timezone.localdate(self.created_at).isoformat()
+
+        sale = Sale.objects.create(
+            cashier=self.cashier,
+            location=self.location,
+            customer_name="Do not include this name",
+            status=Sale.Status.COMPLETED,
+            total_amount="600.00",
+            completed_at=self.created_at,
+        )
+        SalePayment.objects.create(
+            sale=sale,
+            payment_method=SalePayment.PaymentMethod.BANK,
+            amount="400.00",
+            received_by=self.cashier,
+        )
+        SalePayment.objects.create(
+            sale=sale,
+            payment_method=SalePayment.PaymentMethod.CASH,
+            amount="200.00",
+            received_by=self.cashier,
+        )
+
+        brand = GasBrand.objects.create(name="Report OLA")
+        size = GasCylinderSize.objects.create(
+            name="Small 6Kg",
+            weight_kg="6.00",
+        )
+        refill = GasRefill.objects.create(
+            reference="REPORT-REFILL-1",
+            location=self.location,
+            brand=brand,
+            size=size,
+            customer_name="Do not include this gas customer",
+            refill_price="158.62",
+            total_amount="158.62",
+            recorded_by=self.cashier,
+            created_at=self.created_at,
+        )
+        GasPayment.objects.create(
+            gas_refill=refill,
+            payment_method=GasPayment.PaymentMethod.CASH,
+            amount="1000.00",
+            received_by=self.cashier,
+            created_at=self.created_at,
+        )
+        GasPayment.objects.create(
+            gas_refill=refill,
+            payment_method=GasPayment.PaymentMethod.BANK,
+            amount="150.00",
+            received_by=self.cashier,
+            created_at=self.created_at,
+        )
+
+    def test_sales_history_includes_both_sectors_and_omits_customer_names(self):
+        self.client.force_authenticate(user=self.manager)
+
+        response = self.client.get(
+            reverse("sales-history-report"),
+            {"date_from": self.report_date, "date_to": self.report_date},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        transactions = response.data["transactions"]
+        self.assertEqual(len(transactions), 2)
+        electronics = next(
+            row for row in transactions if row["sector"] == "Electronics"
+        )
+        gas = next(row for row in transactions if row["sector"] == "Gas & LPG")
+        self.assertEqual(electronics["amount"], "600.00")
+        self.assertEqual(
+            {payment["method"] for payment in electronics["payments"]},
+            {"BANK", "CASH"},
+        )
+        self.assertEqual(gas["items"][0]["name"], "Report OLA Small 6Kg")
+        self.assertEqual(
+            {payment["method"] for payment in gas["payments"]},
+            {"CASH", "BANK"},
+        )
+        self.assertTrue(all("customer_name" not in row for row in transactions))
+        self.assertNotIn(
+            "Do not include this name",
+            str(response.data),
+        )
+
+    def test_sales_history_rejects_invalid_date_filters(self):
+        self.client.force_authenticate(user=self.manager)
+
+        response = self.client.get(
+            reverse("sales-history-report"),
+            {"date_from": "not-a-date"},
+        )
+
+        self.assertEqual(response.status_code, 400)

@@ -646,3 +646,160 @@ class PurchasingReportAPIView(APIView):
                 for supplier_id, values in supplier_totals.items()
             ],
         })
+
+
+class SalesHistoryReportAPIView(APIView):
+    permission_classes = [IsManagementUser]
+
+    def get(self, request):
+        date_from, date_to, error = get_date_range(request)
+        if error:
+            return Response({"error": error}, status=400)
+
+        electronics_sales = Sale.objects.filter(
+            status=Sale.Status.COMPLETED
+        ).select_related(
+            "cashier", "location"
+        ).prefetch_related(
+            "items__product", "payments"
+        ).exclude(
+            items__product__category__name__iregex=r".*(gas|lpg).*"
+        )
+        for date_value, operator in (
+            (date_from, "gte"),
+            (date_to, "lte"),
+        ):
+            if date_value:
+                date_filter = Q(**{f"completed_at__date__{operator}": date_value})
+                date_filter |= Q(
+                    completed_at__isnull=True,
+                    **{f"created_at__date__{operator}": date_value},
+                )
+                electronics_sales = electronics_sales.filter(date_filter)
+
+        gas_models = (
+            (GasRefill, "REFILL"),
+            (GasExchange, "EXCHANGE"),
+            (NewCylinderSale, "CYLINDER SALE"),
+            (GasAccessorySale, "ACCESSORY SALE"),
+        )
+        transactions = []
+
+        for sale in electronics_sales.distinct():
+            timestamp = sale.completed_at or sale.created_at
+            items = list(sale.items.all())
+            transactions.append({
+                "date_time": timestamp.isoformat(),
+                "reference": sale.reference,
+                "sector": "Electronics",
+                "type": "SALE",
+                "cashier": sale.cashier.username,
+                "location": sale.location.name,
+                "items": [
+                    {
+                        "name": item.product.name,
+                        "quantity": str(item.quantity),
+                    }
+                    for item in items
+                ],
+                "payments": [
+                    {
+                        "method": payment.payment_method,
+                        "amount": str(payment.amount),
+                    }
+                    for payment in sale.payments.all()
+                ],
+                "amount": str(sale.total_amount),
+            })
+
+        for model, transaction_type in gas_models:
+            queryset = model.objects.select_related(
+                "location", "recorded_by"
+            ).prefetch_related("payments")
+            if model is GasRefill:
+                queryset = queryset.select_related(
+                    "brand", "size"
+                ).prefetch_related(
+                    "items__brand", "items__size"
+                )
+            elif model in (GasExchange, NewCylinderSale):
+                queryset = queryset.select_related("brand", "size")
+            elif model is GasAccessorySale:
+                queryset = queryset.prefetch_related("items__accessory")
+
+            if date_from:
+                queryset = queryset.filter(created_at__date__gte=date_from)
+            if date_to:
+                queryset = queryset.filter(created_at__date__lte=date_to)
+
+            for sale in queryset:
+                if model is GasRefill:
+                    amount = sale.total_amount + (
+                        sale.tax_amount if not sale.tax_included else Decimal("0.00")
+                    )
+                    refill_items = list(sale.items.all())
+                    item_rows = refill_items or [sale]
+                    items = [
+                        {
+                            "name": f"{item.brand.name} {item.size.name}",
+                            "quantity": str(item.quantity),
+                        }
+                        for item in item_rows
+                    ]
+                elif model is GasExchange:
+                    amount = sale.refill_payment + (
+                        sale.tax_amount if not sale.tax_included else Decimal("0.00")
+                    )
+                    items = [{
+                        "name": f"{sale.brand.name} {sale.size.name}",
+                        "quantity": str(sale.quantity),
+                    }]
+                elif model is NewCylinderSale:
+                    amount = sale.total_amount + (
+                        sale.tax_amount if not sale.tax_included else Decimal("0.00")
+                    )
+                    items = [{
+                        "name": f"{sale.brand.name} {sale.size.name} ({sale.status})",
+                        "quantity": str(sale.quantity),
+                    }]
+                else:
+                    amount = sale.total_amount
+                    items = [
+                        {
+                            "name": item.accessory.name,
+                            "quantity": str(item.quantity),
+                        }
+                        for item in sale.items.all()
+                    ]
+
+                payments = [
+                    {
+                        "method": payment.payment_method,
+                        "amount": str(payment.amount),
+                    }
+                    for payment in sale.payments.all()
+                ]
+                if not payments and amount:
+                    payments = [{
+                        "method": sale.payment_method or "Not recorded",
+                        "amount": str(amount),
+                    }]
+
+                transactions.append({
+                    "date_time": sale.created_at.isoformat(),
+                    "reference": sale.reference,
+                    "sector": "Gas & LPG",
+                    "type": transaction_type,
+                    "cashier": sale.recorded_by.username,
+                    "location": sale.location.name,
+                    "items": items,
+                    "payments": payments,
+                    "amount": str(amount),
+                })
+
+        transactions.sort(key=lambda row: row["date_time"])
+        return Response({
+            "date_from": date_from,
+            "date_to": date_to,
+            "transactions": transactions,
+        })
