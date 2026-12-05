@@ -16,9 +16,11 @@
     "android:open": "cap open android"
   },
   "dependencies": {
+    "@capacitor-mlkit/barcode-scanning": "^8.2.2",
     "@capacitor/android": "^8.6.2",
     "@capacitor/core": "^8.6.2",
     "axios": "^1.21.1",
+    "barcode-detector": "^3.2.5",
     "electron-updater": "^6.8.11",
     "lucide-react": "^1.74.0",
     "qrcode": "^1.5.4",

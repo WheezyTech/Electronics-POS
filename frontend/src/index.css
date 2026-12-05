@@ -10,6 +10,20 @@ body {
   background: #f8fafc;
 }
 
+body.barcode-scanner-active {
+  background: transparent;
+}
+
+body.barcode-scanner-active #root {
+  visibility: hidden;
+}
+
+.barcode-scanner-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
 @media (max-height: 640px) {
   .login-page {
     align-items: flex-start;

@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from apps.products.models import Product
+from apps.products.models import Product, ProductBarcode
 from .models import StockLocation, StockBalance, StockMovement
 from .models import StocktakeSession, StocktakeLine
 
@@ -142,6 +142,29 @@ class StockOperationSerializer(serializers.Serializer):
     notes = serializers.CharField(
         required=False, allow_blank=True
     )
+
+
+class ScannedStockReceiptSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=150, trim_whitespace=True)
+    product = serializers.PrimaryKeyRelatedField(
+        queryset=Product.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+    location = serializers.PrimaryKeyRelatedField(
+        queryset=StockLocation.objects.filter(is_active=True)
+    )
+    quantity = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=3,
+        min_value=Decimal("0.001"),
+    )
+    barcode_type = serializers.ChoiceField(
+        choices=ProductBarcode.BarcodeType.choices,
+        required=False,
+        default=ProductBarcode.BarcodeType.OTHER,
+    )
+    notes = serializers.CharField(required=False, allow_blank=True)
 
 
 class StockAdjustmentSerializer(StockOperationSerializer):

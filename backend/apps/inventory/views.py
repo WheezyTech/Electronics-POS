@@ -1,7 +1,8 @@
 
 from decimal import Decimal
 
-from django.db.models import F, ExpressionWrapper, DecimalField
+from django.db import IntegrityError
+from django.db.models import F, ExpressionWrapper, DecimalField, Q
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -21,14 +22,16 @@ from .serializers import (
     StockAdjustmentSerializer,
     StockTransferSerializer,
     StockMovementEditSerializer,
+    ScannedStockReceiptSerializer,
 )
-from .permissions import InventoryReadPermission
+from .permissions import InventoryReadPermission, StockScanPermission
 from .services import change_stock, transfer_stock, update_stock_movement
 
 from django.db import transaction
 from django.utils import timezone
 
-from apps.products.models import Product
+from apps.products.models import Product, ProductBarcode
+from apps.products.serializers import ProductSerializer as ProductCatalogSerializer
 from apps.accounts.permissions import IsAdministrator
 
 from .models import StocktakeSession, StocktakeLine
@@ -160,6 +163,119 @@ class StockReceiveAPIView(APIView):
 
         return Response(
             StockMovementSerializer(movement).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ScannedStockReceiptAPIView(APIView):
+    permission_classes = [StockScanPermission]
+
+    def _find_product(self, code):
+        products = list(
+            Product.objects.select_related(
+                "category",
+                "product_type",
+                "brand",
+                "unit",
+            )
+            .prefetch_related("barcodes")
+            .filter(Q(sku__iexact=code) | Q(barcodes__barcode=code))
+            .distinct()
+            .order_by("id")[:2]
+        )
+
+        if len(products) > 1:
+            raise ValidationError({
+                "code": "This code matches more than one product."
+            })
+
+        return products[0] if products else None
+
+    def get(self, request):
+        code = request.query_params.get("code", "").strip()
+        if not code:
+            raise ValidationError({"code": "Scan or enter a product code."})
+
+        product = self._find_product(code)
+        if product is None or not product.is_active:
+            return Response(
+                {
+                    "detail": "No active product is registered for this code.",
+                    "code": code,
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return Response(ProductCatalogSerializer(product).data)
+
+    @transaction.atomic
+    def post(self, request):
+        serializer = ScannedStockReceiptSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        code = data["code"]
+        product = self._find_product(code)
+        barcode_registered = False
+
+        if product is not None and not product.is_active:
+            raise ValidationError({
+                "code": "This code belongs to an inactive product."
+            })
+
+        selected_product = data.get("product")
+        if product is not None:
+            if selected_product and selected_product.pk != product.pk:
+                raise ValidationError({
+                    "product": "The scanned code is already registered to another product."
+                })
+        else:
+            if selected_product is None:
+                raise ValidationError({
+                    "product": (
+                        "No product is registered for this code. "
+                        "Select the existing product to register this code."
+                    )
+                })
+            if Product.objects.filter(sku__iexact=code).exists():
+                raise ValidationError({
+                    "code": "This code conflicts with an existing product SKU."
+                })
+
+            try:
+                with transaction.atomic():
+                    ProductBarcode.objects.create(
+                        product=selected_product,
+                        barcode=code,
+                        barcode_type=data["barcode_type"],
+                        is_primary=not selected_product.barcodes.exists(),
+                    )
+            except IntegrityError as error:
+                raise ValidationError({
+                    "code": "This barcode has already been registered."
+                }) from error
+
+            product = selected_product
+            barcode_registered = True
+
+        try:
+            movement = change_stock(
+                product=product,
+                location=data["location"],
+                quantity_delta=data["quantity"],
+                movement_type=StockMovement.MovementType.RECEIPT,
+                user=request.user,
+                reference="BARCODE-SCAN",
+                notes=data.get("notes", ""),
+            )
+        except ValueError as error:
+            raise ValidationError({"detail": str(error)})
+
+        return Response(
+            {
+                "product": ProductCatalogSerializer(product).data,
+                "barcode_registered": barcode_registered,
+                "movement": StockMovementSerializer(movement).data,
+            },
             status=status.HTTP_201_CREATED,
         )
 

@@ -3,14 +3,20 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Search, RefreshCw, Package, AlertTriangle,
   ArrowDownToLine, ArrowUpFromLine, ArrowLeftRight,
-  History, X, Plus, Minus, Pencil
+  History, X, Plus, Minus, Pencil, ScanLine
 } from "lucide-react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
+import BarcodeScannerDialog from "../../components/BarcodeScannerDialog";
 
 export default function Inventory() {
   const { user } = useAuth();
   const canAdjustStock = ["ADMINISTRATOR", "STORE_MANAGER"].includes(user?.role);
+  const canScanStock = user?.is_superuser || [
+    "ADMINISTRATOR",
+    "STORE_MANAGER",
+    "SUPERVISOR",
+  ].includes(user?.role);
   const canEditMovements =
     user?.is_superuser || user?.role === "ADMINISTRATOR";
   const [balances, setBalances] = useState([]);
@@ -27,6 +33,19 @@ export default function Inventory() {
   const [openingProductSearch, setOpeningProductSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [editingMovement, setEditingMovement] = useState(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanReviewOpen, setScanReviewOpen] = useState(false);
+  const [scanCode, setScanCode] = useState("");
+  const [scanBarcodeType, setScanBarcodeType] = useState("OTHER");
+  const [scanProduct, setScanProduct] = useState(null);
+  const [scanProductId, setScanProductId] = useState("");
+  const [scanIsUnregistered, setScanIsUnregistered] = useState(false);
+  const [scanLocation, setScanLocation] = useState("");
+  const [scanQuantity, setScanQuantity] = useState("");
+  const [scanNotes, setScanNotes] = useState("");
+  const [scanError, setScanError] = useState("");
+  const [scanSaving, setScanSaving] = useState(false);
+  const [scanSuccess, setScanSuccess] = useState("");
   const [movementForm, setMovementForm] = useState({
     quantity_delta: "",
     movement_type: "",
@@ -159,6 +178,9 @@ export default function Inventory() {
       ),
     0
   );
+  const selectedScannedProduct = scanProduct || products.find(
+    (product) => String(product.id) === String(scanProductId)
+  );
 
   const openAction = (type) => {
     setAction(type);
@@ -172,6 +194,104 @@ export default function Inventory() {
     });
     setError("");
     setShowForm(true);
+  };
+
+  const startStockScan = () => {
+    setScanError("");
+    setScanSuccess("");
+    setScanCode("");
+    setScanProduct(null);
+    setScanProductId("");
+    setScanIsUnregistered(false);
+    setScanQuantity("");
+    setScanNotes("");
+    setScanBarcodeType("OTHER");
+    const defaultLocation =
+      locations.find((location) => location.is_default) || locations[0];
+    setScanLocation(String(defaultLocation?.id || ""));
+    setScannerOpen(true);
+  };
+
+  const inferBarcodeType = (format) => ({
+    EAN_13: "EAN13",
+    EAN_8: "EAN8",
+    UPC_A: "UPC_A",
+    UPC_E: "UPC_E",
+    CODE_128: "CODE128",
+    QR_CODE: "QR",
+  }[format] || "OTHER");
+
+  const handleScannedCode = async (code, format) => {
+    setScannerOpen(false);
+    setScanError("");
+    setScanCode(code);
+    setScanBarcodeType(inferBarcodeType(format));
+    setScanIsUnregistered(false);
+    setScanProduct(null);
+    setScanProductId("");
+    setScanReviewOpen(true);
+
+    try {
+      const response = await api.get("/inventory/scan-receive/", {
+        params: { code },
+      });
+      setScanProduct(response.data);
+    } catch (err) {
+      if (err.response?.status === 404) {
+        setScanIsUnregistered(true);
+        setScanError(
+          "This code is not registered. Select its existing product to save the barcode and continue."
+        );
+        return;
+      }
+      setScanError(
+        err.response?.data?.detail ||
+        "Unable to look up this scanned code."
+      );
+    }
+  };
+
+  const saveScannedStock = async (event) => {
+    event.preventDefault();
+    if (scanIsUnregistered && !scanProductId) {
+      setScanError("Select the existing product to register this code.");
+      return;
+    }
+
+    try {
+      setScanSaving(true);
+      setScanError("");
+      const payload = {
+        code: scanCode,
+        location: Number(scanLocation),
+        quantity: scanQuantity,
+        notes: scanNotes,
+        barcode_type: scanBarcodeType,
+      };
+      if (scanIsUnregistered) payload.product = Number(scanProductId);
+
+      const response = await api.post("/inventory/scan-receive/", payload);
+      setScanSuccess(
+        response.data.barcode_registered
+          ? `Barcode registered and stock received for ${response.data.product.name}.`
+          : `Stock received for ${response.data.product.name}.`
+      );
+      setScanReviewOpen(false);
+      await loadInventory();
+    } catch (err) {
+      const data = err.response?.data;
+      setScanError(
+        data && typeof data === "object"
+          ? Object.entries(data)
+              .map(([key, value]) =>
+                `${key}: ${Array.isArray(value) ? value.join(", ") : value}`
+              )
+              .join(" | ")
+          : "Unable to register the scanned stock."
+      );
+    } finally {
+      setScanSaving(false);
+    }
   };
 
   const openAdjustment = (balance, direction) => {
@@ -374,31 +494,48 @@ export default function Inventory() {
       </div>
 
       <div className="flex flex-wrap gap-3">
-        <button
-          onClick={() => openAction("opening")}
-          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          <ArrowDownToLine size={17} />
-          Enter Opening Stock
-        </button>
+        {canScanStock && (
+          <button
+            type="button"
+            onClick={startStockScan}
+            className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-violet-700"
+          >
+            <ScanLine size={17} />
+            Scan to Receive Stock
+          </button>
+        )}
 
-        <button
-          onClick={() => openAction("receive")}
-          className="flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-green-700"
-        >
-          <ArrowDownToLine size={17} />
-          Receive Stock
-        </button>
+        {canAdjustStock && (
+          <button
+            onClick={() => openAction("opening")}
+            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            <ArrowDownToLine size={17} />
+            Enter Opening Stock
+          </button>
+        )}
 
-        <button
-          onClick={() => openAction("issue")}
-          className="flex items-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-orange-700"
-        >
-          <ArrowUpFromLine size={17} />
-          Issue Stock
-        </button>
+        {canAdjustStock && (
+          <button
+            onClick={() => openAction("receive")}
+            className="flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-green-700"
+          >
+            <ArrowDownToLine size={17} />
+            Receive Stock
+          </button>
+        )}
 
-        {locations.filter((location) => location.is_active).length > 1 && (
+        {canAdjustStock && (
+          <button
+            onClick={() => openAction("issue")}
+            className="flex items-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-orange-700"
+          >
+            <ArrowUpFromLine size={17} />
+            Issue Stock
+          </button>
+        )}
+
+        {canAdjustStock && locations.filter((location) => location.is_active).length > 1 && (
           <button
             onClick={() => openAction("transfer")}
             className="flex items-center gap-2 rounded-lg border bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
@@ -412,6 +549,11 @@ export default function Inventory() {
       {error && !showForm && (
         <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
           {error}
+        </div>
+      )}
+      {scanSuccess && (
+        <div className="rounded-lg bg-green-50 p-3 text-sm text-green-700">
+          {scanSuccess}
         </div>
       )}
 
@@ -1069,6 +1211,198 @@ export default function Inventory() {
                       : action.startsWith("adjust-")
                         ? "Save Adjustment"
                       : "Confirm"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {scannerOpen && (
+        <BarcodeScannerDialog
+          onClose={() => setScannerOpen(false)}
+          onDetected={handleScannedCode}
+        />
+      )}
+      {scanReviewOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b p-5">
+              <div>
+                <h2 className="text-lg font-bold">Confirm Scanned Stock</h2>
+                <p className="mt-1 break-all text-xs text-gray-500">
+                  Code: {scanCode}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScanReviewOpen(false)}
+                aria-label="Close stock scan"
+                className="rounded-lg p-2 hover:bg-gray-100"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={saveScannedStock} className="space-y-4 p-5">
+              {scanError && (
+                <div className={`rounded-lg p-3 text-sm ${
+                  scanIsUnregistered
+                    ? "bg-amber-50 text-amber-800"
+                    : "bg-red-50 text-red-700"
+                }`}>
+                  {scanError}
+                </div>
+              )}
+
+              {scanIsUnregistered ? (
+                <>
+                  <label className="block">
+                    <span className="mb-1 block text-sm font-medium">
+                      Link this code to an existing product
+                    </span>
+                    <select
+                      required
+                      value={scanProductId}
+                      onChange={(event) => setScanProductId(event.target.value)}
+                      className="w-full rounded-lg border p-2.5 text-sm"
+                    >
+                      <option value="">Select product</option>
+                      {products
+                        .filter((product) => product.is_active !== false)
+                        .map((product) => (
+                          <option key={product.id} value={product.id}>
+                            {product.name} ({product.sku})
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-sm font-medium">
+                      Barcode type
+                    </span>
+                    <select
+                      value={scanBarcodeType}
+                      onChange={(event) => setScanBarcodeType(event.target.value)}
+                      className="w-full rounded-lg border p-2.5 text-sm"
+                    >
+                      {[
+                        ["EAN13", "EAN-13"],
+                        ["EAN8", "EAN-8"],
+                        ["UPC_A", "UPC-A"],
+                        ["UPC_E", "UPC-E"],
+                        ["CODE128", "Code 128"],
+                        ["QR", "QR Code"],
+                        ["OTHER", "Other"],
+                      ].map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {selectedScannedProduct && (
+                    <div className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
+                      <p className="font-semibold">
+                        {selectedScannedProduct.name}
+                      </p>
+                      <p>SKU: {selectedScannedProduct.sku}</p>
+                      <p>
+                        {selectedScannedProduct.brand_name ||
+                          selectedScannedProduct.brand?.name ||
+                          "No brand"}
+                        {selectedScannedProduct.model_number
+                          ? ` · ${selectedScannedProduct.model_number}`
+                          : ""}
+                      </p>
+                    </div>
+                  )}
+                </>
+              ) : scanProduct ? (
+                <div className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
+                  <p className="font-semibold">{scanProduct.name}</p>
+                  <p>SKU: {scanProduct.sku}</p>
+                  <p>
+                    {scanProduct.brand_name || "No brand"}
+                    {scanProduct.model_number ? ` · ${scanProduct.model_number}` : ""}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-500">Looking up product...</p>
+              )}
+
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Stock location</span>
+                <select
+                  required
+                  value={scanLocation}
+                  onChange={(event) => setScanLocation(event.target.value)}
+                  className="w-full rounded-lg border p-2.5 text-sm"
+                >
+                  <option value="">Select location</option>
+                  {locations.map((location) => (
+                    <option key={location.id} value={location.id}>
+                      {location.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {(scanProduct || scanProductId) && (
+                <p className="text-xs text-gray-600">
+                  Current quantity at this location:{" "}
+                  {(() => {
+                    const selectedId = scanProduct?.id || scanProductId;
+                    const balance = balances.find((item) =>
+                      String(item.product?.id ?? item.product) === String(selectedId)
+                      && String(item.location?.id ?? item.location) === String(scanLocation)
+                    );
+                    return balance?.quantity_on_hand ?? "0";
+                  })()}
+                </p>
+              )}
+
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">
+                  Quantity to receive
+                </span>
+                <input
+                  required
+                  min="0.001"
+                  step="0.001"
+                  type="number"
+                  value={scanQuantity}
+                  onChange={(event) => setScanQuantity(event.target.value)}
+                  className="w-full rounded-lg border p-2.5 text-sm"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium">Notes</span>
+                <textarea
+                  rows={2}
+                  value={scanNotes}
+                  onChange={(event) => setScanNotes(event.target.value)}
+                  className="w-full rounded-lg border p-2.5 text-sm"
+                />
+              </label>
+
+              <div className="flex justify-end gap-3 border-t pt-4">
+                <button
+                  type="button"
+                  onClick={() => setScanReviewOpen(false)}
+                  className="rounded-lg border px-4 py-2 text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    scanSaving ||
+                    !scanLocation ||
+                    !scanQuantity ||
+                    (!scanIsUnregistered && !scanProduct)
+                  }
+                  className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
+                >
+                  {scanSaving ? "Recording..." : "Confirm and Receive"}
                 </button>
               </div>
             </form>

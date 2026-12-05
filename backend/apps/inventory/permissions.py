@@ -21,3 +21,21 @@ class InventoryReadPermission(BasePermission):
             user.is_superuser
             or user.role in ["ADMINISTRATOR", "STORE_MANAGER"]
         )
+
+
+class StockScanPermission(BasePermission):
+    message = "Administrator, Store Manager, or Supervisor access required."
+
+    def has_permission(self, request, view):
+        user = request.user
+        return (
+            user.is_authenticated
+            and (
+                user.is_superuser
+                or user.role in {
+                    "ADMINISTRATOR",
+                    "STORE_MANAGER",
+                    "SUPERVISOR",
+                }
+            )
+        )

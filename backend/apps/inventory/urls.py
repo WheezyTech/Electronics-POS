@@ -7,6 +7,7 @@ from .views import (
     StockBalanceViewSet,
     StockMovementViewSet,
     StockReceiveAPIView,
+    ScannedStockReceiptAPIView,
     StockIssueAPIView,
     StockAdjustmentAPIView,
     StockTransferAPIView,
@@ -44,6 +45,11 @@ urlpatterns = [
     path("", include(router.urls)),
 
     path("receive/", StockReceiveAPIView.as_view(), name="stock-receive"),
+    path(
+        "scan-receive/",
+        ScannedStockReceiptAPIView.as_view(),
+        name="stock-scan-receive",
+    ),
     path("issue/", StockIssueAPIView.as_view(), name="stock-issue"),
     path("adjustments/", StockAdjustmentAPIView.as_view(), name="stock-adjustment"),
     path("transfers/", StockTransferAPIView.as_view(), name="stock-transfer"),

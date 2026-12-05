@@ -30,7 +30,7 @@ const navigation = [
   { name: "Point of Sale", path: "/pos", icon: ShoppingCart, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "SUPERVISOR"] },
   { name: "Products", path: "/products", icon: Package, roles: ["ADMINISTRATOR", "STORE_MANAGER"] },
   { name: "Barcodes", path: "/barcodes", icon: Barcode, roles: ["ADMINISTRATOR", "STORE_MANAGER"] },
-  { name: "Inventory", path: "/inventory", icon: Warehouse, roles: ["ADMINISTRATOR", "STORE_MANAGER"] },
+  { name: "Inventory", path: "/inventory", icon: Warehouse, roles: ["ADMINISTRATOR", "STORE_MANAGER", "SUPERVISOR"] },
   { name: "Purchasing", path: "/purchasing", icon: Truck, roles: ["ADMINISTRATOR", "STORE_MANAGER"] },
   { name: "Gas & LPG", path: "/gas", icon: Flame, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
   { name: "Customers", path: "/customers", icon: Users, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
