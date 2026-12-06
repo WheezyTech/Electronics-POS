@@ -5,10 +5,22 @@ import {
   Search,
   Plus,
   RefreshCw,
+  ScanLine,
   Trash2,
   X,
 } from "lucide-react";
 import api from "../../api/axios";
+import { BarcodeFormat } from "@capacitor-mlkit/barcode-scanning";
+import BarcodeScannerDialog from "../../components/BarcodeScannerDialog";
+
+const BARCODE_TYPE_BY_FORMAT = {
+  [BarcodeFormat.Ean13]: "EAN13",
+  [BarcodeFormat.Ean8]: "EAN8",
+  [BarcodeFormat.UpcA]: "UPC_A",
+  [BarcodeFormat.UpcE]: "UPC_E",
+  [BarcodeFormat.Code128]: "CODE128",
+  [BarcodeFormat.QrCode]: "QR",
+};
 
 const initialForm = {
   product: "",
@@ -25,6 +37,7 @@ export default function Barcodes() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
   const [form, setForm] = useState(initialForm);
 
   const getList = (data) =>
@@ -98,6 +111,7 @@ export default function Barcodes() {
       setSuccess("Barcode added successfully.");
       setForm(initialForm);
       setShowForm(false);
+      setShowScanner(false);
       await loadData();
     } catch (err) {
       const data = err.response?.data;
@@ -192,6 +206,7 @@ export default function Barcodes() {
               setSuccess("");
               setForm(initialForm);
               setShowForm(true);
+              setShowScanner(true);
             }}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
           >
@@ -347,15 +362,25 @@ export default function Barcodes() {
                 <span className="mb-1 block text-sm font-medium">
                   Barcode Number
                 </span>
-                <input
-                  required
-                  value={form.barcode}
-                  onChange={(e) =>
-                    setForm({ ...form, barcode: e.target.value })
-                  }
-                  className="w-full rounded-lg border p-2.5 text-sm"
-                  placeholder="Scan or enter barcode number"
-                />
+                <div className="flex gap-2">
+                  <input
+                    required
+                    value={form.barcode}
+                    onChange={(e) =>
+                      setForm({ ...form, barcode: e.target.value })
+                    }
+                    className="min-w-0 flex-1 rounded-lg border p-2.5 text-sm"
+                    placeholder="Scan or enter barcode number"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowScanner(true)}
+                    className="flex shrink-0 items-center gap-2 rounded-lg border px-3 py-2.5 text-sm hover:bg-gray-50"
+                  >
+                    <ScanLine size={16} />
+                    Scan
+                  </button>
+                </div>
               </label>
 
               <label className="block">
@@ -390,7 +415,10 @@ export default function Barcodes() {
               <div className="flex justify-end gap-3 border-t pt-4">
                 <button
                   type="button"
-                  onClick={() => setShowForm(false)}
+                  onClick={() => {
+                    setShowForm(false);
+                    setShowScanner(false);
+                  }}
                   className="rounded-lg border px-4 py-2 text-sm"
                 >
                   Cancel
@@ -407,6 +435,22 @@ export default function Barcodes() {
             </form>
           </div>
         </div>
+      )}
+
+      {showScanner && (
+        <BarcodeScannerDialog
+          onClose={() => setShowScanner(false)}
+          onDetected={(barcode, format) => {
+            setForm((current) => ({
+              ...current,
+              barcode,
+              ...(format && BARCODE_TYPE_BY_FORMAT[format]
+                ? { barcode_type: BARCODE_TYPE_BY_FORMAT[format] }
+                : {}),
+            }));
+            setShowScanner(false);
+          }}
+        />
       )}
     </div>
   );

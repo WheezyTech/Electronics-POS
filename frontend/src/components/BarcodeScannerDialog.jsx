@@ -128,7 +128,11 @@ export default function BarcodeScannerDialog({ onClose, onDetected }) {
   };
 
   return createPortal(
-    <div className="barcode-scanner-overlay flex min-h-dvh flex-col bg-slate-950 text-white">
+    <div
+      className={`barcode-scanner-overlay flex min-h-dvh flex-col text-white ${
+        nativeScanner ? "bg-transparent" : "bg-slate-950"
+      }`}
+    >
       {!nativeScanner && (
         <video
           ref={videoRef}
