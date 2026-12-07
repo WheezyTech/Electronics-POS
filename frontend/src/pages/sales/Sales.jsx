@@ -42,6 +42,19 @@ const dateTime = (value) => {
   });
 };
 
+const saleDate = (sale) =>
+  sale.status === "COMPLETED"
+    ? sale.client_completed_at || sale.completed_at || sale.created_at
+    : sale.created_at;
+
+const paymentMethodLabel = (method) => ({
+  CASH: "Cash",
+  MPESA: "M-Pesa",
+  BANK: "Bank Transfer",
+  CARD: "Card",
+  OTHER: "Other",
+}[method] || method || "—");
+
 const statusStyles = {
   COMPLETED: "bg-emerald-100 text-emerald-700",
   DRAFT: "bg-amber-100 text-amber-700",
@@ -207,9 +220,9 @@ function SaleDetails({
               Created: {dateTime(sale.created_at)}
             </p>
 
-            {sale.completed_at && (
+            {sale.status === "COMPLETED" && (
               <p className="text-sm">
-                Completed: {dateTime(sale.completed_at)}
+                Date sold: {dateTime(saleDate(sale))}
               </p>
             )}
           </div>
@@ -551,6 +564,12 @@ export default function Sales() {
   // FILTER SALES
   const filteredSales = useMemo(() => {
     const term = search.trim().toLowerCase();
+    const dateToExclusive = dateTo
+      ? new Date(`${dateTo}T00:00:00`)
+      : null;
+    if (dateToExclusive) {
+      dateToExclusive.setDate(dateToExclusive.getDate() + 1);
+    }
 
     return sales.filter((sale) => {
       const matchesSearch =
@@ -561,6 +580,13 @@ export default function Sales() {
           sale.customer_phone,
           sale.cashier_name,
           sale.location_name,
+          ...(sale.items || []).flatMap((item) => [
+            item.product_name,
+            item.sku,
+          ]),
+          ...(sale.payments || []).map((payment) =>
+            paymentMethodLabel(payment.payment_method)
+          ),
         ].some((value) =>
           String(value || "").toLowerCase().includes(term)
         );
@@ -572,17 +598,17 @@ export default function Sales() {
         !locationFilter ||
         String(sale.location) === locationFilter;
 
-      const saleDate = sale.created_at
-        ? new Date(sale.created_at)
+      const soldDate = saleDate(sale)
+        ? new Date(saleDate(sale))
         : null;
 
       const matchesFrom =
         !dateFrom ||
-        (saleDate && saleDate >= new Date(`${dateFrom}T00:00:00`));
+        (soldDate && soldDate >= new Date(`${dateFrom}T00:00:00`));
 
       const matchesTo =
         !dateTo ||
-        (saleDate && saleDate <= new Date(`${dateTo}T23:59:59`));
+        (soldDate && soldDate < dateToExclusive);
 
       return (
         matchesSearch &&
@@ -985,13 +1011,14 @@ export default function Sales() {
         ) : (
           <div className="responsive-table-wrap overflow-x-auto">
 
-            <table className="responsive-table w-full min-w-[850px] text-left text-sm">
+            <table className="responsive-table w-full min-w-[1000px] text-left text-sm">
 
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
-                  <th className="px-5 py-3">Receipt / Date</th>
+                  <th className="px-5 py-3">Receipt / Date Sold</th>
                   <th className="px-5 py-3">Customer</th>
                   <th className="px-5 py-3">Cashier / Location</th>
+                  <th className="px-5 py-3">Items</th>
                   <th className="px-5 py-3">Payment</th>
                   <th className="px-5 py-3 text-right">Total</th>
                   <th className="px-5 py-3">Status</th>
@@ -1006,13 +1033,14 @@ export default function Sales() {
                     key={sale.id}
                     className="hover:bg-slate-50/70"
                   >
-                    <td data-label="Receipt / date" className="px-5 py-4">
+                    <td data-label="Receipt / date sold" className="px-5 py-4">
                       <p className="font-semibold text-slate-900">
                         {sale.reference}
                       </p>
 
                       <p className="mt-1 text-xs text-slate-500">
-                        {dateTime(sale.created_at)}
+                        {sale.status === "COMPLETED" ? "Sold " : "Created "}
+                        {dateTime(saleDate(sale))}
                       </p>
                     </td>
 
@@ -1037,6 +1065,21 @@ export default function Sales() {
                       </p>
                     </td>
 
+                    <td data-label="Items" className="px-5 py-4">
+                      {(sale.items || []).length ? (
+                        <>
+                          <p className="max-w-48 truncate font-medium text-slate-800">
+                            {sale.items.slice(0, 2).map((item) => item.product_name).join(", ")}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {sale.items.length} {sale.items.length === 1 ? "item" : "items"}
+                          </p>
+                        </>
+                      ) : (
+                        <span className="text-xs text-slate-400">No items</span>
+                      )}
+                    </td>
+
                     <td data-label="Payment" className="px-5 py-4">
                       <div className="flex flex-wrap gap-1">
                         {(sale.payments || []).map((payment) => (
@@ -1044,7 +1087,7 @@ export default function Sales() {
                             key={payment.id}
                             className="rounded bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600"
                           >
-                            {payment.payment_method}
+                            {paymentMethodLabel(payment.payment_method)}
                           </span>
                         ))}
 
@@ -1080,10 +1123,12 @@ export default function Sales() {
 
                         <button
                           onClick={() => openSale(sale)}
-                          title="View Sale"
-                          className="rounded-lg p-2 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                          title="View sale items and transaction"
+                          aria-label={`View sale items and transaction for ${sale.reference}`}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                         >
                           <Eye size={17} />
+                          <span>View details</span>
                         </button>
 
                         {sale.status === "COMPLETED" && (
