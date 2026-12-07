@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.core import signing
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q, Sum
 from django.utils import timezone
 
 from rest_framework import viewsets, status
@@ -17,6 +18,11 @@ from apps.accounts.permissions import IsAdministrator, ReadOnlyStaffRoles
 from apps.inventory.models import StockMovement
 from apps.inventory.models import StockBalance
 from apps.inventory.services import change_stock
+from apps.products.access import (
+    GAS_LPG_CASHIER_PRODUCT_QUERY,
+    is_gas_lpg_or_padlock_product,
+)
+from apps.products.models import Product
 from apps.gas.models import (
     GasAccessorySale,
     GasExchange,
@@ -33,9 +39,6 @@ from .serializers import (
     CheckoutSerializer,
     SalePaymentEditSerializer,
 )
-
-from django.db.models import Sum
-from rest_framework import status
 
 from .models import Sale, SaleItem, SaleReturn, SaleReturnItem, SaleRefundPayment
 from .serializers import (
@@ -79,6 +82,16 @@ RECEIPT_MANAGEMENT_ROLES = {
     "ACCOUNTANT",
     "AUDITOR",
 }
+
+
+def gas_cashier_sale_has_only_allowed_products(sale):
+    return all(
+        is_gas_lpg_or_padlock_product(item.product)
+        for item in sale.items.select_related(
+            "product__category",
+            "product__product_type",
+        )
+    )
 
 
 class ReceiptLinkAPIView(APIView):
@@ -387,8 +400,19 @@ class SaleViewSet(viewsets.ModelViewSet):
                 items__product__category__name__iregex=r".*(gas|lpg).*"
             )
         elif role == "GAS_LPG_CASHIER":
+            allowed_products = Product.objects.filter(
+                GAS_LPG_CASHIER_PRODUCT_QUERY
+            ).values("pk")
+            disallowed_items = SaleItem.objects.filter(
+                sale_id=OuterRef("pk")
+            ).exclude(product_id__in=allowed_products)
             queryset = queryset.filter(
-                items__product__category__name__iregex=r".*(gas|lpg).*"
+                Q(items__product_id__in=allowed_products)
+                | Q(status=Sale.Status.DRAFT, items__isnull=True)
+            ).annotate(
+                _has_disallowed_items=Exists(disallowed_items)
+            ).filter(
+                _has_disallowed_items=False
             ).distinct()
 
         if not (
@@ -419,7 +443,10 @@ class SaleViewSet(viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         from apps.accounts.permissions import has_sector_access
-        if not has_sector_access(request.user, "ELECTRONICS"):
+        if (
+            getattr(request.user, "role", "") != "GAS_LPG_CASHIER"
+            and not has_sector_access(request.user, "ELECTRONICS")
+        ):
             raise PermissionDenied("This account cannot create electronics sales.")
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -524,17 +551,11 @@ class SaleViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="items")
     def add_item(self, request, pk=None):
-        if (
-            getattr(request.user, "role", "") == "GAS_LPG_CASHIER"
-        ):
-            raise PermissionDenied(
-                "Gas and LPG cashiers cannot add electronics products."
-            )
         sale = self.get_object()
 
         serializer = SaleItemCreateSerializer(
             data=request.data,
-            context={"sale": sale}
+            context={"sale": sale, "request": request},
         )
         serializer.is_valid(raise_exception=True)
         item = serializer.save()
@@ -630,6 +651,16 @@ class SaleViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def checkout(self, request, pk=None):
         sale = Sale.objects.select_for_update().get(pk=pk)
+
+        if getattr(request.user, "role", "") == "GAS_LPG_CASHIER":
+            if sale.cashier_id != request.user.id:
+                raise PermissionDenied(
+                    "You cannot check out another cashier's sale."
+                )
+            if not gas_cashier_sale_has_only_allowed_products(sale):
+                raise PermissionDenied(
+                    "Gas and LPG cashiers can only sell Gas/LPG products and padlocks."
+                )
 
         if sale.status != Sale.Status.DRAFT:
             raise ValidationError(
@@ -1308,6 +1339,20 @@ class MpesaInitiateAPIView(APIView):
             if sale.cashier_id != request.user.id and not is_manager:
                 return Response(
                     {"error": "You cannot initiate payment for this sale."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if (
+                getattr(request.user, "role", "") == "GAS_LPG_CASHIER"
+                and not gas_cashier_sale_has_only_allowed_products(sale)
+            ):
+                return Response(
+                    {
+                        "error": (
+                            "Gas and LPG cashiers can only sell Gas/LPG "
+                            "products and padlocks."
+                        )
+                    },
                     status=status.HTTP_403_FORBIDDEN,
                 )
 

@@ -53,6 +53,18 @@ function getErrorMessage(error) {
   );
 }
 
+function canGasLpgCashierSell(product) {
+  const category = String(product.category_name || "");
+  const productType = String(product.product_type_name || "");
+  const isPadlock = /padlock/i.test(
+    `${product.name || ""} ${category}`
+  );
+  return (
+    /gas|lpg/i.test(category) ||
+    (!isPadlock && /gas|lpg/i.test(productType))
+  );
+}
+
 function filterCachedProducts(products, filters) {
   return products.filter((product) => {
     const contains = (field, value) =>
@@ -72,6 +84,7 @@ function filterCachedProducts(products, filters) {
         String(product.product_type) === filters.productType) &&
       (!filters.brand || String(product.brand) === filters.brand) &&
       (!filters.unit || String(product.unit) === filters.unit) &&
+      (!filters.gasLpgCashier || canGasLpgCashierSell(product)) &&
       (!filters.inStockOnly ||
         Number(product.location_quantity_available || 0) > 0)
     );
@@ -364,6 +377,7 @@ export default function POS() {
         brand: brandFilter,
         unit: unitFilter,
         inStockOnly,
+        gasLpgCashier: user?.role === "GAS_LPG_CASHIER",
       };
       const loadCachedResults = async () => {
         const cached = await getCachedProducts(location);
@@ -419,6 +433,7 @@ export default function POS() {
     unitFilter,
     inStockOnly,
     location,
+    user?.role,
   ]);
 
   const addProduct = (product) => {

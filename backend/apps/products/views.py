@@ -36,6 +36,10 @@ from .serializers import (
 )
 
 from .permissions import ProductAccessPermission
+from .access import (
+    GAS_LPG_CASHIER_PRODUCT_QUERY,
+    GAS_LPG_PRODUCT_QUERY,
+)
 from apps.inventory.models import StockBalance, StockLocation
 
 
@@ -148,10 +152,7 @@ class ProductViewSet(viewsets.ModelViewSet):
                 | Q(product_type__name__iregex=r".*(gas|lpg).*"),
             )
         elif role == "GAS_LPG_CASHIER":
-            queryset = queryset.filter(
-                Q(category__name__iregex=r".*(gas|lpg).*")
-                | Q(product_type__name__iregex=r".*(gas|lpg).*")
-            )
+            queryset = queryset.filter(GAS_LPG_CASHIER_PRODUCT_QUERY)
 
         if location:
             location_id = get_active_location_id(location)
@@ -272,6 +273,16 @@ class ProductViewSet(viewsets.ModelViewSet):
             Q(sku__iexact=code) |
             Q(barcodes__barcode=code)
         ).distinct()
+
+        role = getattr(request.user, "role", "")
+        if role == "ELECTRONICS_CASHIER":
+            matching_products = matching_products.exclude(
+                GAS_LPG_PRODUCT_QUERY
+            )
+        elif role == "GAS_LPG_CASHIER":
+            matching_products = matching_products.filter(
+                GAS_LPG_CASHIER_PRODUCT_QUERY
+            )
 
         active_products = matching_products.filter(is_active=True)
         if location:

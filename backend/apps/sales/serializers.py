@@ -11,6 +11,7 @@ from apps.inventory.models import StockBalance
 from apps.inventory.models import StockLocation
 from .models import CashierShift, CashMovement
 from apps.accounts.models import OfflineAuthorization
+from apps.products.access import is_gas_lpg_or_padlock_product
 
 User = get_user_model()
 
@@ -332,6 +333,16 @@ class SaleItemCreateSerializer(serializers.ModelSerializer):
         if not product.is_active:
             raise serializers.ValidationError(
                 "This product is inactive."
+            )
+
+        request = self.context.get("request")
+        if (
+            request
+            and getattr(request.user, "role", "") == "GAS_LPG_CASHIER"
+            and not is_gas_lpg_or_padlock_product(product)
+        ):
+            raise serializers.ValidationError(
+                "Gas and LPG cashiers can only sell Gas/LPG products and padlocks."
             )
 
         quantity = attrs["quantity"]

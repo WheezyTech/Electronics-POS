@@ -125,7 +125,7 @@ function App() {
               <Route
                 element={
                   <ProtectedRoute
-                    allowedRoles={["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "SUPERVISOR"]}
+                    allowedRoles={["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"]}
                   />
                 }
               >
@@ -142,11 +142,7 @@ function App() {
                 <Route path="/returns" element={<Returns />} />
                 <Route path="/shifts" element={<Shifts />} />
                 <Route path="/customers" element={<Customers />} />
-                <Route path="/products" element={<Products />} />
-                <Route path="/inventory" element={<Inventory />} />
-                <Route path="/purchasing" element={<Purchasing />} />
                 <Route path="/gas" element={<Gas />} />
-                <Route path="/barcodes" element={<Barcodes />} />
                 <Route
                   element={
                     <ProtectedRoute allowedRoles={["ADMINISTRATOR"]} />
@@ -176,6 +172,30 @@ function App() {
                 >
                   <Route path="/offline-access" element={<OfflineAccess />} />
                 </Route>
+              </Route>
+              <Route
+                element={
+                  <ProtectedRoute
+                    allowedRoles={["ADMINISTRATOR", "STORE_MANAGER"]}
+                  />
+                }
+              >
+                <Route path="/products" element={<Products />} />
+                <Route path="/purchasing" element={<Purchasing />} />
+                <Route path="/barcodes" element={<Barcodes />} />
+              </Route>
+              <Route
+                element={
+                  <ProtectedRoute
+                    allowedRoles={[
+                      "ADMINISTRATOR",
+                      "STORE_MANAGER",
+                      "SUPERVISOR",
+                    ]}
+                  />
+                }
+              >
+                <Route path="/inventory" element={<Inventory />} />
               </Route>
               <Route
                 element={

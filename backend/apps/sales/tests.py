@@ -18,7 +18,7 @@ from apps.gas.models import (
     GasRefill,
 )
 from apps.inventory.models import StockBalance, StockLocation
-from apps.products.models import Category, Product, Unit
+from apps.products.models import Category, Product, ProductType, Unit
 from .models import (
     Sale,
     SaleItem,
@@ -367,6 +367,198 @@ class SaleHistoryAccessTests(APITestCase):
         self.assertCountEqual(
             [sale["id"] for sale in response.data],
             [self.cashier_sale.id, self.other_sale.id],
+        )
+
+
+class GasCashierPadlockSalesTests(APITestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.cashier = user_model.objects.create_user(
+            username="gas-padlock-cashier",
+            email="gas-padlock-cashier@example.com",
+            password="test-password",
+            role="GAS_LPG_CASHIER",
+        )
+        self.client.force_authenticate(user=self.cashier)
+        self.location = StockLocation.objects.create(
+            name="Gas and padlock store",
+            code="GAS-PADLOCK-STORE",
+        )
+        unit = Unit.objects.create(name="Piece", abbreviation="pc")
+        electronics = Category.objects.create(name="Electronics")
+        gas = Category.objects.create(name="Gas and LPG")
+        gas_padlocks = Category.objects.get(name="Gas/LPG Padlocks")
+        gas_product_type = ProductType.objects.get(name="Gas")
+        self.padlock = Product.objects.create(
+            name="LPG Padlock 40mm",
+            sku="LPG-PADLOCK-40",
+            category=gas_padlocks,
+            unit=unit,
+            cost_price=Decimal("5.00"),
+            selling_price=Decimal("10.00"),
+        )
+        self.electronics_padlock = Product.objects.create(
+            name="Padlock 40mm",
+            sku="ELECTRONICS-PADLOCK-40",
+            category=electronics,
+            product_type=gas_product_type,
+            unit=unit,
+            cost_price=Decimal("5.00"),
+            selling_price=Decimal("10.00"),
+        )
+        self.electronics_item = Product.objects.create(
+            name="Phone",
+            sku="PHONE-001",
+            category=electronics,
+            unit=unit,
+            cost_price=Decimal("50.00"),
+            selling_price=Decimal("100.00"),
+        )
+        self.gas_item = Product.objects.create(
+            name="Cylinder valve",
+            sku="GAS-VALVE",
+            category=gas,
+            unit=unit,
+            cost_price=Decimal("3.00"),
+            selling_price=Decimal("8.00"),
+        )
+        for product in (
+            self.padlock,
+            self.electronics_padlock,
+            self.electronics_item,
+            self.gas_item,
+        ):
+            StockBalance.objects.create(
+                product=product,
+                location=self.location,
+                quantity_on_hand=Decimal("5.000"),
+            )
+
+    def test_cashier_can_sell_separate_gas_padlocks_not_electronics_padlocks(self):
+        products_response = self.client.get(
+            reverse("products-list"),
+            {"location": self.location.id},
+        )
+        self.assertEqual(products_response.status_code, 200)
+        products = (
+            products_response.data["results"]
+            if isinstance(products_response.data, dict)
+            and "results" in products_response.data
+            else products_response.data
+        )
+        self.assertCountEqual(
+            [product["id"] for product in products],
+            [self.padlock.id, self.gas_item.id],
+        )
+        padlock_lookup = self.client.get(
+            reverse("products-lookup"),
+            {"code": self.padlock.sku, "location": self.location.id},
+        )
+        self.assertEqual(padlock_lookup.status_code, 200)
+        electronics_lookup = self.client.get(
+            reverse("products-lookup"),
+            {"code": self.electronics_padlock.sku, "location": self.location.id},
+        )
+        self.assertEqual(electronics_lookup.status_code, 404)
+
+        sale_response = self.client.post(
+            reverse("sales-list"),
+            {"location": self.location.id},
+            format="json",
+        )
+        self.assertEqual(sale_response.status_code, 201, sale_response.data)
+        sale_id = sale_response.data["id"]
+        add_item_url = reverse("sales-add-item", args=[sale_id])
+
+        padlock_response = self.client.post(
+            add_item_url,
+            {"product": self.padlock.id, "quantity": "1"},
+            format="json",
+        )
+        self.assertEqual(padlock_response.status_code, 201, padlock_response.data)
+
+        electronics_padlock_response = self.client.post(
+            add_item_url,
+            {"product": self.electronics_padlock.id, "quantity": "1"},
+            format="json",
+        )
+        self.assertEqual(electronics_padlock_response.status_code, 400)
+
+        checkout_response = self.client.post(
+            reverse("sales-checkout", args=[sale_id]),
+            {
+                "payments": [
+                    {"payment_method": "CASH", "amount": "10.00"},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(checkout_response.status_code, 200, checkout_response.data)
+        self.assertEqual(
+            StockBalance.objects.get(
+                product=self.padlock,
+                location=self.location,
+            ).quantity_on_hand,
+            Decimal("4.000"),
+        )
+        self.assertEqual(
+            StockBalance.objects.get(
+                product=self.electronics_padlock,
+                location=self.location,
+            ).quantity_on_hand,
+            Decimal("5.000"),
+        )
+        history_response = self.client.get(reverse("sales-list"))
+        self.assertEqual(history_response.status_code, 200)
+        history = (
+            history_response.data["results"]
+            if isinstance(history_response.data, dict)
+            and "results" in history_response.data
+            else history_response.data
+        )
+        self.assertEqual(
+            [sale["id"] for sale in history],
+            [sale_id],
+        )
+
+    def test_cashier_cannot_create_products_or_opening_stock(self):
+        response = self.client.post(
+            reverse("products-list"),
+            {
+                "name": "New padlock",
+                "sku": "NEW-PADLOCK",
+                "category": self.padlock.category_id,
+                "unit": self.padlock.unit_id,
+                "cost_price": "5.00",
+                "selling_price": "10.00",
+                "opening_stock": "10",
+                "opening_stock_location": self.location.id,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Product.objects.filter(sku="NEW-PADLOCK").exists())
+
+        stock_payload = {
+            "product": self.padlock.id,
+            "location": self.location.id,
+            "quantity": "1",
+        }
+        for endpoint in ("stock-receive", "stock-adjustment"):
+            stock_response = self.client.post(
+                reverse(endpoint),
+                stock_payload,
+                format="json",
+            )
+            self.assertEqual(stock_response.status_code, 403)
+
+        self.assertEqual(
+            StockBalance.objects.get(
+                product=self.padlock,
+                location=self.location,
+            ).quantity_on_hand,
+            Decimal("5.000"),
         )
 
 

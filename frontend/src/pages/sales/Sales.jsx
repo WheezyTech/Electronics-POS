@@ -1067,14 +1067,19 @@ export default function Sales() {
 
                     <td data-label="Items" className="px-5 py-4">
                       {(sale.items || []).length ? (
-                        <>
-                          <p className="max-w-48 truncate font-medium text-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => openSale(sale)}
+                          aria-label={`View ${sale.items.length} items in ${sale.reference}`}
+                          className="group w-full rounded-md px-1 py-1 text-left hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                        >
+                          <span className="block max-w-48 truncate font-medium text-blue-700 group-hover:underline">
                             {sale.items.slice(0, 2).map((item) => item.product_name).join(", ")}
-                          </p>
-                          <p className="mt-1 text-xs text-slate-500">
-                            {sale.items.length} {sale.items.length === 1 ? "item" : "items"}
-                          </p>
-                        </>
+                          </span>
+                          <span className="mt-1 block text-xs text-slate-500 group-hover:text-blue-700">
+                            {sale.items.length} {sale.items.length === 1 ? "item" : "items"} · View sale
+                          </span>
+                        </button>
                       ) : (
                         <span className="text-xs text-slate-400">No items</span>
                       )}
