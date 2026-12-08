@@ -18,6 +18,7 @@ urlpatterns = [
     path("api/gas/", include("apps.gas.urls")),
     path("api/reports/", include("apps.reports.urls")),
     path("api/support/", include("apps.support.urls")),
+    path("api/ledger/", include("apps.ledger.urls")),
     path(
         "api/configuration/",
         include("apps.configuration.urls")

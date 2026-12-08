@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "apps.reports.apps.ReportsConfig",
     "apps.configuration.apps.ConfigurationConfig",
     "apps.support.apps.SupportConfig",
+    "apps.ledger.apps.LedgerConfig",
 ]
 
 AUTH_USER_MODEL = 'accounts.User'

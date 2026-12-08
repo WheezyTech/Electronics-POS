@@ -13,6 +13,7 @@ import {
   Search,
   ShoppingBag,
   ShoppingCart,
+  BookOpen,
   Trash2,
   TrendingUp,
   Users,
@@ -299,6 +300,16 @@ export default function Dashboard() {
     "ELECTRONICS_CASHIER",
     "GAS_LPG_CASHIER",
   ].includes(user?.role);
+  const canAccessLedger = [
+    "STORE_MANAGER",
+    "ELECTRONICS_CASHIER",
+    "GAS_LPG_CASHIER",
+  ].includes(user?.role);
+  const ledgerPathLabel = user?.role === "GAS_LPG_CASHIER"
+    ? "Gas & LPG"
+    : user?.role === "ELECTRONICS_CASHIER"
+      ? "Electronics"
+      : "Both businesses";
   const todayKey = dateKey(new Date());
 
   useEffect(() => {
@@ -752,6 +763,16 @@ export default function Dashboard() {
           <p className="mt-2 max-w-lg text-sm text-slate-500">
             Open the POS terminal to scan products, manage the cart, and collect payment.
           </p>
+          {canAccessLedger && (
+            <Link
+              to="/ledger"
+              className="mt-6 inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800 hover:bg-blue-100"
+            >
+              <BookOpen size={18} />
+              Record {ledgerPathLabel} debtors &amp; creditors
+              <ArrowRight size={16} />
+            </Link>
+          )}
         </section>
       </div>
     );
@@ -842,6 +863,26 @@ export default function Dashboard() {
             Refresh
           </button>
         </div>
+
+        {canAccessLedger && (
+          <Link
+            to="/ledger"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4 text-blue-900 hover:bg-blue-100"
+          >
+            <span className="flex items-center gap-3">
+              <BookOpen size={20} />
+              <span>
+                <span className="block text-sm font-semibold">Debtors &amp; Creditors</span>
+                <span className="mt-0.5 block text-xs text-blue-700">
+                  Record balances and payments for {ledgerPathLabel.toLowerCase()}.
+                </span>
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-2 text-sm font-semibold">
+              Open ledger <ArrowRight size={16} />
+            </span>
+          </Link>
+        )}
 
         {error && (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">

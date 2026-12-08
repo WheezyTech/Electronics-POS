@@ -1,6 +1,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   Search,
   RefreshCw,
@@ -487,6 +487,8 @@ function SaleDetails({
 // MAIN SALES MANAGEMENT PAGE
 export default function Sales() {
   const { user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [sales, setSales] = useState([]);
   const [locations, setLocations] = useState([]);
 
@@ -669,6 +671,31 @@ export default function Sales() {
       );
     }
   };
+
+  useEffect(() => {
+    const saleId = location.state?.saleId;
+    if (!saleId) return undefined;
+
+    let active = true;
+    api.get(`/sales/sales/${saleId}/`)
+      .then((response) => {
+        if (!active) return;
+        setSelectedSale(response.data);
+        navigate(location.pathname, { replace: true, state: null });
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err.response?.data?.detail ||
+            "Could not load sale details."
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [location.pathname, location.state, navigate]);
 
   const deleteSale = async (sale) => {
     const confirmed = window.confirm(
@@ -1011,14 +1038,13 @@ export default function Sales() {
         ) : (
           <div className="responsive-table-wrap overflow-x-auto">
 
-            <table className="responsive-table w-full min-w-[1000px] text-left text-sm">
+            <table className="responsive-table w-full min-w-[900px] text-left text-sm">
 
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-5 py-3">Receipt / Date Sold</th>
                   <th className="px-5 py-3">Customer</th>
                   <th className="px-5 py-3">Cashier / Location</th>
-                  <th className="px-5 py-3">Items</th>
                   <th className="px-5 py-3">Payment</th>
                   <th className="px-5 py-3 text-right">Total</th>
                   <th className="px-5 py-3">Status</th>
@@ -1063,26 +1089,6 @@ export default function Sales() {
                         <MapPin size={12} />
                         {sale.location_name || "—"}
                       </p>
-                    </td>
-
-                    <td data-label="Items" className="px-5 py-4">
-                      {(sale.items || []).length ? (
-                        <button
-                          type="button"
-                          onClick={() => openSale(sale)}
-                          aria-label={`View ${sale.items.length} items in ${sale.reference}`}
-                          className="group w-full rounded-md px-1 py-1 text-left hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                        >
-                          <span className="block max-w-48 truncate font-medium text-blue-700 group-hover:underline">
-                            {sale.items.slice(0, 2).map((item) => item.product_name).join(", ")}
-                          </span>
-                          <span className="mt-1 block text-xs text-slate-500 group-hover:text-blue-700">
-                            {sale.items.length} {sale.items.length === 1 ? "item" : "items"} · View sale
-                          </span>
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-400">No items</span>
-                      )}
                     </td>
 
                     <td data-label="Payment" className="px-5 py-4">

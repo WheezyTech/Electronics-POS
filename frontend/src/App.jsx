@@ -16,8 +16,10 @@ import Login from "./pages/auth/Login";
 import PasswordReset from "./pages/auth/PasswordReset";
 import VerifyEmail from "./pages/auth/VerifyEmail";
 import Dashboard from "./pages/dashboard/Dashboard";
+import Ledger from "./pages/finance/Ledger";
 import POS from "./pages/sales/POS";
 import Sales from "./pages/sales/Sales";
+import ItemSalesHistory from "./pages/sales/ItemSalesHistory";
 import Returns from "./pages/sales/Returns";
 import Shifts from "./pages/sales/Shifts";
 import Reports from "./pages/reports/Reports";
@@ -116,11 +118,30 @@ function App() {
               <Route
                 element={
                   <ProtectedRoute
+                    allowedRoles={["STORE_MANAGER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER"]}
+                  />
+                }
+              >
+                <Route path="/ledger" element={<Ledger />} />
+              </Route>
+              <Route
+                element={
+                  <ProtectedRoute
                     allowedRoles={["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"]}
                   />
                 }
               >
                 <Route path="/dashboard" element={<Dashboard />} />
+              </Route>
+              <Route
+                element={
+                  <ProtectedRoute allowedRoles={["STORE_MANAGER"]} />
+                }
+              >
+                <Route
+                  path="/item-sales-history"
+                  element={<ItemSalesHistory />}
+                />
               </Route>
               <Route
                 element={

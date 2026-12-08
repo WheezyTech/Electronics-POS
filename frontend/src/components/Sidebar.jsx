@@ -19,6 +19,7 @@ import {
   Download,
   MessageCircle,
   Monitor,
+  BookOpen,
 } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
@@ -26,6 +27,7 @@ import webLogo from "../../assets/branding/Electronics POS Web logo.png";
 
 const navigation = [
   { name: "Dashboard", path: "/dashboard", icon: LayoutDashboard, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
+  { name: "Debtors & Creditors", path: "/ledger", icon: BookOpen, roles: ["STORE_MANAGER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER"] },
   { name: "Help & Support", path: "/support", icon: MessageCircle, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR", "ACCOUNTANT", "AUDITOR"] },
   { name: "Point of Sale", path: "/pos", icon: ShoppingCart, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
   { name: "Products", path: "/products", icon: Package, roles: ["ADMINISTRATOR", "STORE_MANAGER"] },
@@ -35,6 +37,7 @@ const navigation = [
   { name: "Gas & LPG", path: "/gas", icon: Flame, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
   { name: "Customers", path: "/customers", icon: Users, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
   { name: "Sales", path: "/sales", icon: BarChart3, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
+  { name: "Item Sales History", path: "/item-sales-history", icon: Package, roles: ["STORE_MANAGER"] },
   { name: "Returns", path: "/returns", icon: RotateCcw, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "SUPERVISOR"] },
   { name: "Cashier Shifts", path: "/shifts", icon: Clock, roles: ["ADMINISTRATOR", "STORE_MANAGER", "CASHIER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER", "SUPERVISOR"] },
   { name: "Reports", path: "/reports", icon: BarChart3, roles: ["ADMINISTRATOR", "STORE_MANAGER", "ACCOUNTANT", "AUDITOR"] },
