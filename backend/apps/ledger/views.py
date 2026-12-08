@@ -7,7 +7,9 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from .catalog import catalog_for_sector
 from .models import LedgerEntry, LedgerPayment
 from .permissions import LedgerAccessPermission
 from .serializers import (
@@ -17,6 +19,30 @@ from .serializers import (
 )
 
 
+class LedgerCatalogAPIView(APIView):
+    permission_classes = [IsAuthenticated, LedgerAccessPermission]
+
+    def get(self, request):
+        sector = request.query_params.get("sector")
+        record_type = request.query_params.get("record_type")
+        role = getattr(request.user, "role", "")
+        cashier_sector = {
+            "ELECTRONICS_CASHIER": LedgerEntry.Sector.ELECTRONICS,
+            "GAS_LPG_CASHIER": LedgerEntry.Sector.GAS_LPG,
+        }.get(role)
+        if cashier_sector and not request.user.is_superuser and sector != cashier_sector:
+            raise ValidationError(
+                {"sector": "You can only view stock for your assigned business."}
+            )
+        if sector not in LedgerEntry.Sector.values:
+            raise ValidationError({"sector": "Select a valid business sector."})
+        if record_type not in LedgerEntry.RecordType.values:
+            raise ValidationError({"record_type": "Select debtor or creditor."})
+        location = request.query_params.get("location")
+        items = catalog_for_sector(sector, location, record_type)
+        return Response(items)
+
+
 class LedgerEntryViewSet(viewsets.ModelViewSet):
     serializer_class = LedgerEntrySerializer
     permission_classes = [IsAuthenticated, LedgerAccessPermission]
@@ -24,16 +50,18 @@ class LedgerEntryViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = LedgerEntry.objects.select_related("created_by").prefetch_related(
+            "items__location",
             Prefetch(
                 "payments",
                 queryset=LedgerPayment.objects.select_related("recorded_by"),
             )
         )
         role = self.request.user.role
-        if role == "ELECTRONICS_CASHIER":
-            queryset = queryset.filter(sector=LedgerEntry.Sector.ELECTRONICS)
-        elif role == "GAS_LPG_CASHIER":
-            queryset = queryset.filter(sector=LedgerEntry.Sector.GAS_LPG)
+        if not self.request.user.is_superuser:
+            if role == "ELECTRONICS_CASHIER":
+                queryset = queryset.filter(sector=LedgerEntry.Sector.ELECTRONICS)
+            elif role == "GAS_LPG_CASHIER":
+                queryset = queryset.filter(sector=LedgerEntry.Sector.GAS_LPG)
 
         sector = self.request.query_params.get("sector")
         if sector in LedgerEntry.Sector.values:
