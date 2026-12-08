@@ -7,10 +7,14 @@ class LedgerAccessPermission(BasePermission):
     def has_permission(self, request, view):
         return (
             request.user.is_authenticated
-            and getattr(request.user, "role", "")
-            in {
-                "STORE_MANAGER",
-                "ELECTRONICS_CASHIER",
-                "GAS_LPG_CASHIER",
-            }
+            and (
+                request.user.is_superuser
+                or getattr(request.user, "role", "")
+                in {
+                    "ADMINISTRATOR",
+                    "STORE_MANAGER",
+                    "ELECTRONICS_CASHIER",
+                    "GAS_LPG_CASHIER",
+                }
+            )
         )

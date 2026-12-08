@@ -118,7 +118,7 @@ function App() {
               <Route
                 element={
                   <ProtectedRoute
-                    allowedRoles={["STORE_MANAGER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER"]}
+                    allowedRoles={["ADMINISTRATOR", "STORE_MANAGER", "ELECTRONICS_CASHIER", "GAS_LPG_CASHIER"]}
                   />
                 }
               >
@@ -135,7 +135,7 @@ function App() {
               </Route>
               <Route
                 element={
-                  <ProtectedRoute allowedRoles={["STORE_MANAGER"]} />
+                  <ProtectedRoute allowedRoles={["ADMINISTRATOR", "STORE_MANAGER"]} />
                 }
               >
                 <Route

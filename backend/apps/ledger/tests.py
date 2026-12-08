@@ -113,7 +113,7 @@ class LedgerAccessTests(TestCase):
             [self.gas_record.id],
         )
 
-    def test_administrator_does_not_get_cross_business_ledger_access(self):
+    def test_administrator_can_view_both_businesses(self):
         administrator = get_user_model().objects.create_user(
             username="ledger-admin",
             email="ledger-admin@example.test",
@@ -124,7 +124,8 @@ class LedgerAccessTests(TestCase):
 
         response = self.client.get("/api/ledger/records/")
 
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 2)
 
 
 class LedgerPaymentTests(TestCase):

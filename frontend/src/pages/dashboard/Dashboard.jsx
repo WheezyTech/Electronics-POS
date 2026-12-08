@@ -300,7 +300,8 @@ export default function Dashboard() {
     "ELECTRONICS_CASHIER",
     "GAS_LPG_CASHIER",
   ].includes(user?.role);
-  const canAccessLedger = [
+  const canAccessLedger = user?.is_superuser || [
+    "ADMINISTRATOR",
     "STORE_MANAGER",
     "ELECTRONICS_CASHIER",
     "GAS_LPG_CASHIER",

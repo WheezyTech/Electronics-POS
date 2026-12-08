@@ -59,7 +59,10 @@ class LedgerEntrySerializer(serializers.ModelSerializer):
         ]
 
     def validate_sector(self, sector):
-        role = getattr(self.context["request"].user, "role", "")
+        user = self.context["request"].user
+        if user.is_superuser:
+            return sector
+        role = getattr(user, "role", "")
         cashier_sector = {
             "ELECTRONICS_CASHIER": LedgerEntry.Sector.ELECTRONICS,
             "GAS_LPG_CASHIER": LedgerEntry.Sector.GAS_LPG,
