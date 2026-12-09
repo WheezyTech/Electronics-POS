@@ -287,11 +287,21 @@ class ProductViewSet(viewsets.ModelViewSet):
         active_products = matching_products.filter(is_active=True)
         if location:
             location_id = get_active_location_id(location)
+            available_quantity = ExpressionWrapper(
+                F('stock_balances__quantity_on_hand')
+                - F('stock_balances__quantity_reserved'),
+                output_field=DecimalField(
+                    max_digits=14,
+                    decimal_places=3,
+                ),
+            )
             active_products = active_products.filter(
                 stock_balances__location_id=location_id,
                 stock_balances__quantity_on_hand__gt=F(
                     'stock_balances__quantity_reserved'
                 ),
+            ).annotate(
+                location_quantity_available=available_quantity
             )
 
         product = active_products.distinct().first()

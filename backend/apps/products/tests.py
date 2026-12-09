@@ -243,6 +243,38 @@ class ProductLookupTests(TestCase):
             'This product has no available stock at the selected location.',
         )
 
+    def test_barcode_lookup_returns_available_quantity_for_pos(self):
+        location = StockLocation.objects.create(
+            name='Barcode lookup store',
+            code='BARCODE-STORE',
+        )
+        product = self.create_product(
+            name='Stocked barcode product',
+            sku='STOCKED-BARCODE-SKU',
+        )
+        ProductBarcode.objects.create(
+            product=product,
+            barcode='STOCKED-BARCODE',
+        )
+        StockBalance.objects.create(
+            product=product,
+            location=location,
+            quantity_on_hand='5.000',
+            quantity_reserved='1.000',
+        )
+
+        response = self.client.get(
+            reverse('products-lookup'),
+            {'code': 'STOCKED-BARCODE', 'location': location.id},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['id'], product.id)
+        self.assertEqual(
+            response.data['location_quantity_available'],
+            '4.000',
+        )
+
 
 class ProductOpeningStockTests(TestCase):
     def setUp(self):
