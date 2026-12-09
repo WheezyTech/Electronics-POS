@@ -23,6 +23,7 @@ from .models import (
     Sale,
     SaleItem,
     SalePayment,
+    SaleRefundPayment,
     SaleReturn,
     SaleReturnItem,
 )
@@ -1186,6 +1187,150 @@ class SaleReturnApprovalPermissionTests(APITestCase):
         self.assertEqual(
             response.data["error"],
             "Add at least one item before completing the return.",
+        )
+
+
+class SaleReturnSettlementTests(APITestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.manager = user_model.objects.create_user(
+            username="return-settlement-manager",
+            email="return-settlement-manager@example.com",
+            password="test-password",
+            role="STORE_MANAGER",
+        )
+        self.cashier = user_model.objects.create_user(
+            username="return-settlement-cashier",
+            email="return-settlement-cashier@example.com",
+            password="test-password",
+            role="CASHIER",
+        )
+        self.location = StockLocation.objects.create(
+            name="Settlement test store",
+            code="SETTLEMENT-TEST",
+        )
+        category = Category.objects.create(name="Settlement products")
+        unit = Unit.objects.create(name="Piece", abbreviation="pc")
+        product = Product.objects.create(
+            name="Settlement item",
+            sku="SETTLEMENT-ITEM",
+            category=category,
+            unit=unit,
+            cost_price=Decimal("5.00"),
+            selling_price=Decimal("10.00"),
+            created_by=self.cashier,
+        )
+        self.sale = Sale.objects.create(
+            cashier=self.cashier,
+            location=self.location,
+            total_amount=Decimal("10.00"),
+            status=Sale.Status.COMPLETED,
+        )
+        self.sale_item = SaleItem.objects.create(
+            sale=self.sale,
+            product=product,
+            quantity=Decimal("1"),
+            unit_price=Decimal("10.00"),
+            cost_price=Decimal("5.00"),
+        )
+        self.sale_return = SaleReturn.objects.create(
+            sale=self.sale,
+            reason=SaleReturn.Reason.CUSTOMER_CHANGED_MIND,
+            processed_by=self.cashier,
+        )
+        self.return_item = SaleReturnItem.objects.create(
+            sale_return=self.sale_return,
+            sale_item=self.sale_item,
+            quantity=Decimal("1"),
+            unit_price=Decimal("10.00"),
+            refund_amount=Decimal("8.00"),
+        )
+        self.sale_return.refund_amount = Decimal("8.00")
+        self.sale_return.save(update_fields=["refund_amount"])
+
+    def complete_return(self, payments):
+        self.client.force_authenticate(user=self.manager)
+        return self.client.post(
+            reverse("sale-returns-complete", args=[self.sale_return.id]),
+            {"refund_payments": payments},
+            format="json",
+        )
+
+    def test_return_item_accepts_adjusted_value_not_exceeding_original_value(self):
+        self.return_item.delete()
+        self.client.force_authenticate(user=self.cashier)
+
+        response = self.client.post(
+            reverse("sale-returns-add-item", args=[self.sale_return.id]),
+            {
+                "sale_item": self.sale_item.id,
+                "quantity": "1.000",
+                "refund_amount": "6.50",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            response.data["items"][0]["refund_amount"],
+            "6.50",
+        )
+
+    def test_return_item_rejects_value_above_original_price(self):
+        self.return_item.delete()
+        self.client.force_authenticate(user=self.cashier)
+
+        response = self.client.post(
+            reverse("sale-returns-add-item", args=[self.sale_return.id]),
+            {
+                "sale_item": self.sale_item.id,
+                "quantity": "1.000",
+                "refund_amount": "10.01",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("refund_amount", response.data)
+
+    def test_return_records_customer_payment_for_exchange_difference(self):
+        response = self.complete_return([{
+            "direction": SaleRefundPayment.Direction.COLLECT,
+            "amount": "2.00",
+            "payment_method": SaleRefundPayment.PaymentMethod.CASH,
+        }])
+
+        self.assertEqual(response.status_code, 200)
+        payment = SaleRefundPayment.objects.get(
+            sale_return=self.sale_return
+        )
+        self.assertEqual(payment.direction, SaleRefundPayment.Direction.COLLECT)
+        self.assertEqual(payment.amount, Decimal("2.00"))
+
+    def test_refund_cannot_exceed_returned_item_value(self):
+        response = self.complete_return([{
+            "direction": SaleRefundPayment.Direction.REFUND,
+            "amount": "8.01",
+            "payment_method": SaleRefundPayment.PaymentMethod.CASH,
+        }])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("cannot exceed", response.data["error"])
+        self.assertFalse(
+            SaleRefundPayment.objects.filter(
+                sale_return=self.sale_return
+            ).exists()
+        )
+
+    def test_return_can_be_completed_without_a_cash_settlement(self):
+        response = self.complete_return([])
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], SaleReturn.Status.COMPLETED)
+        self.assertFalse(
+            SaleRefundPayment.objects.filter(
+                sale_return=self.sale_return
+            ).exists()
         )
 
 

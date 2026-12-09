@@ -284,6 +284,10 @@ class SaleReturnItem(models.Model):
 
 
 class SaleRefundPayment(models.Model):
+    class Direction(models.TextChoices):
+        REFUND = "REFUND", "Refund to customer"
+        COLLECT = "COLLECT", "Collect from customer"
+
     class PaymentMethod(models.TextChoices):
         CASH = "CASH", "Cash"
         MPESA = "MPESA", "M-Pesa"
@@ -293,6 +297,11 @@ class SaleRefundPayment(models.Model):
 
     sale_return = models.ForeignKey(
         SaleReturn, on_delete=models.CASCADE, related_name="refund_payments"
+    )
+    direction = models.CharField(
+        max_length=10,
+        choices=Direction.choices,
+        default=Direction.REFUND,
     )
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     payment_method = models.CharField(

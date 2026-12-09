@@ -867,9 +867,10 @@ class SaleReturnViewSet(viewsets.ModelViewSet):
 
         sale_return.refund_amount = total
         sale_return.save(update_fields=["refund_amount"])
+        refreshed_return = SaleReturn.objects.get(pk=sale_return.pk)
 
         return Response(
-            SaleReturnSerializer(sale_return).data,
+            SaleReturnSerializer(refreshed_return).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -953,11 +954,20 @@ class SaleReturnViewSet(viewsets.ModelViewSet):
             (payment["amount"] for payment in payments),
             Decimal("0.00"),
         )
+        settlement_direction = (
+            payments[0]["direction"] if payments else None
+        )
 
-        if payment_total != total_refund:
+        if (
+            settlement_direction == SaleRefundPayment.Direction.REFUND
+            and payment_total > total_refund
+        ):
             return Response(
                 {
-                    "error": "Refund payments must equal the return amount.",
+                    "error": (
+                        "Refund payments cannot exceed the value of the "
+                        "returned items."
+                    ),
                     "return_amount": str(total_refund),
                     "payment_total": str(payment_total),
                 },
@@ -977,10 +987,11 @@ class SaleReturnViewSet(viewsets.ModelViewSet):
                 unit_cost=item.sale_item.cost_price,
             )
 
-        # Record refund payments.
+        # Record any refund paid to or balance collected from the customer.
         for payment in payments:
             SaleRefundPayment.objects.create(
                 sale_return=sale_return,
+                direction=payment["direction"],
                 amount=payment["amount"],
                 payment_method=payment["payment_method"],
                 transaction_reference=payment.get(
@@ -1121,6 +1132,17 @@ class CashierShiftViewSet(viewsets.ModelViewSet):
             created_at__gte=start_time,
             created_at__lte=end_time,
             payment_method="CASH",
+            direction=SaleRefundPayment.Direction.REFUND,
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+
+        cash_return_collections = SaleRefundPayment.objects.filter(
+            sale_return__sale__location=shift.location,
+            sale_return__status=SaleReturn.Status.COMPLETED,
+            processed_by=shift.cashier,
+            created_at__gte=start_time,
+            created_at__lte=end_time,
+            payment_method="CASH",
+            direction=SaleRefundPayment.Direction.COLLECT,
         ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
         cash_ins = shift.movements.filter(
@@ -1147,6 +1169,7 @@ class CashierShiftViewSet(viewsets.ModelViewSet):
         expected = (
             shift.opening_cash
             + cash_sales
+            + cash_return_collections
             + cash_ins
             + float_adjustments
             - cash_refunds
@@ -1157,6 +1180,7 @@ class CashierShiftViewSet(viewsets.ModelViewSet):
             "opening_cash": shift.opening_cash,
             "cash_sales": cash_sales,
             "cash_refunds": cash_refunds,
+            "cash_return_collections": cash_return_collections,
             "cash_in": cash_ins,
             "float_adjustments": float_adjustments,
             "cash_out_and_expenses": cash_outs,

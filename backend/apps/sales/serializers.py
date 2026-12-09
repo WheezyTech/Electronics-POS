@@ -479,6 +479,12 @@ class SaleReturnItemSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(
         source="sale_item.product.name", read_only=True
     )
+    refund_amount = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal("0.00"),
+        required=False,
+    )
 
     class Meta:
         model = SaleReturnItem
@@ -486,7 +492,7 @@ class SaleReturnItemSerializer(serializers.ModelSerializer):
             "id", "sale_item", "product_name",
             "quantity", "unit_price", "refund_amount",
         ]
-        read_only_fields = ["unit_price", "refund_amount"]
+        read_only_fields = ["unit_price"]
 
     def validate(self, attrs):
         sale_return = self.context.get("sale_return")
@@ -503,6 +509,18 @@ class SaleReturnItemSerializer(serializers.ModelSerializer):
                 "Return quantity must be greater than zero."
             )
 
+        refund_amount = attrs.get(
+            "refund_amount",
+            quantity * sale_item.unit_price,
+        )
+        if refund_amount > quantity * sale_item.unit_price:
+            raise serializers.ValidationError({
+                "refund_amount": (
+                    "The return amount cannot exceed the original value "
+                    "of the returned quantity."
+                )
+            })
+
         if sale_return and sale_return.items.filter(
             sale_item=sale_item
         ).exists():
@@ -518,7 +536,7 @@ class SaleReturnItemSerializer(serializers.ModelSerializer):
         unit_price = sale_item.unit_price
 
         validated_data["unit_price"] = unit_price
-        validated_data["refund_amount"] = quantity * unit_price
+        validated_data.setdefault("refund_amount", quantity * unit_price)
 
         return super().create(validated_data)
 
@@ -581,7 +599,7 @@ class SaleRefundPaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = SaleRefundPayment
         fields = [
-            "id", "amount", "payment_method",
+            "id", "direction", "amount", "payment_method",
             "transaction_reference", "processed_by",
             "processed_by_name", "created_at",
         ]
@@ -589,21 +607,29 @@ class SaleRefundPaymentSerializer(serializers.ModelSerializer):
 
 
 class CompleteSaleReturnSerializer(serializers.Serializer):
-    refund_payments = SaleRefundPaymentSerializer(many=True)
+    refund_payments = SaleRefundPaymentSerializer(many=True, allow_empty=True)
 
     def validate_refund_payments(self, payments):
-        if not payments:
-            raise serializers.ValidationError(
-                "At least one refund payment is required."
-            )
-
         for payment in payments:
             if payment["amount"] <= 0:
                 raise serializers.ValidationError(
-                    "Refund payment amounts must be greater than zero."
+                    "Settlement amounts must be greater than zero."
                 )
 
         return payments
+
+    def validate(self, attrs):
+        directions = {
+            payment["direction"]
+            for payment in attrs["refund_payments"]
+        }
+        if len(directions) > 1:
+            raise serializers.ValidationError({
+                "refund_payments": (
+                    "A return settlement cannot both collect and refund money."
+                )
+            })
+        return attrs
 
 class CashierShiftSerializer(serializers.ModelSerializer):
     cashier_name = serializers.CharField(

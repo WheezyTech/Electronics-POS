@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import api from "../../api/axios";
 import { useAuth } from "../../context/AuthContext";
 import {
-  Search, RefreshCw, Plus, Eye, X, RotateCcw,
+  Search, RefreshCw, Plus, Eye, X,
   CheckCircle, Ban, Trash2
 } from "lucide-react";
 
@@ -77,6 +77,8 @@ export default function Returns() {
 
   const [refundMethod, setRefundMethod] = useState("");
   const [refundReference, setRefundReference] = useState("");
+  const [settlementDirection, setSettlementDirection] = useState("REFUND");
+  const [settlementAmount, setSettlementAmount] = useState("");
 
   const loadReturns = async () => {
     setLoading(true);
@@ -161,6 +163,8 @@ export default function Returns() {
     setReason("");
     setNotes("");
     setReturnItems([]);
+    setSettlementDirection("REFUND");
+    setSettlementAmount("");
     setSaleSearch("");
     setShowCreate(false);
   };
@@ -205,6 +209,24 @@ export default function Returns() {
           ...item,
           quantity: safeQuantity,
           refund_amount: safeQuantity * item.unit_price
+        };
+      })
+    );
+  };
+
+  const updateRefundAmount = (index, value) => {
+    const amount = Math.max(0, Number(value || 0));
+
+    setReturnItems((current) =>
+      current.map((item, itemIndex) => {
+        if (itemIndex !== index) return item;
+
+        return {
+          ...item,
+          refund_amount: Math.min(
+            amount,
+            item.quantity * item.unit_price
+          )
         };
       })
     );
@@ -255,7 +277,8 @@ export default function Returns() {
       for (const item of selectedItems) {
         await api.post(`/sales/returns/${returnId}/items/`, {
           sale_item: item.sale_item,
-          quantity: item.quantity
+          quantity: item.quantity,
+          refund_amount: Number(item.refund_amount).toFixed(2)
         });
       }
 
@@ -282,10 +305,15 @@ export default function Returns() {
     setError("");
     setRefundMethod("");
     setRefundReference("");
+    setSettlementDirection("REFUND");
+    setSettlementAmount("");
 
     try {
       const response = await api.get(`/sales/returns/${item.id}/`);
       setSelectedReturn(response.data);
+      setSettlementAmount(
+        Number(response.data.refund_amount || 0).toFixed(2)
+      );
     } catch (err) {
       setError(
         err.response?.data?.detail ||
@@ -304,17 +332,32 @@ export default function Returns() {
       return;
     }
 
-    if (!refundMethod) {
-      setError("Select the account used to pay the refund.");
+    const amount = settlementDirection === "NONE"
+      ? 0
+      : Number(settlementAmount || 0);
+
+    if (!selectedReturn.items?.length) {
+      setError(
+        "This draft has no saved return items. Cancel it and create a new return with at least one returned item."
+      );
       return;
     }
 
-    const amount = Number(selectedReturn.refund_amount || 0);
+    if (settlementDirection !== "NONE" && (!Number.isFinite(amount) || amount <= 0)) {
+      setError("Enter a settlement amount greater than zero, or select no balance due.");
+      return;
+    }
 
-    if (!selectedReturn.items?.length || amount <= 0) {
-      setError(
-        "This draft has no saved return items or refundable amount. Cancel it and create a new return, selecting a quantity for at least one item."
-      );
+    if (
+      settlementDirection === "REFUND" &&
+      amount > Number(selectedReturn.refund_amount || 0)
+    ) {
+      setError("The refund cannot exceed the value of the returned items.");
+      return;
+    }
+
+    if (amount > 0 && !refundMethod) {
+      setError("Select the payment method used for the settlement.");
       return;
     }
 
@@ -325,13 +368,14 @@ export default function Returns() {
       const response = await api.post(
         `/sales/returns/${selectedReturn.id}/complete/`,
         {
-          refund_payments: [
-            {
-              amount: amount.toFixed(2),
-              payment_method: refundMethod,
-              transaction_reference: refundReference.trim()
-            }
-          ]
+          refund_payments: amount > 0
+            ? [{
+                direction: settlementDirection,
+                amount: amount.toFixed(2),
+                payment_method: refundMethod,
+                transaction_reference: refundReference.trim()
+              }]
+            : []
         }
       );
 
@@ -663,7 +707,7 @@ export default function Returns() {
                             <th className="p-3 text-right">Sold qty</th>
                             <th className="p-3 text-right">Unit price</th>
                             <th className="p-3 text-right">Return qty</th>
-                            <th className="p-3 text-right">Refund</th>
+                            <th className="p-3 text-right">Return value</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y">
@@ -680,14 +724,26 @@ export default function Returns() {
                                   type="number"
                                   min="0"
                                   max={item.sold_quantity}
-                                  step="1"
+                                  step="0.001"
                                   value={item.quantity}
                                   onChange={(event) => updateQuantity(index, event.target.value)}
                                   className="w-20 rounded border px-2 py-1 text-right"
                                 />
                               </td>
-                              <td data-label="Refund" className="p-3 text-right font-semibold">
-                                {money(item.refund_amount)}
+                              <td data-label="Return value" className="p-3 text-right">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max={(item.quantity * item.unit_price).toFixed(2)}
+                                  step="0.01"
+                                  value={item.refund_amount}
+                                  disabled={item.quantity <= 0}
+                                  onChange={(event) =>
+                                    updateRefundAmount(index, event.target.value)
+                                  }
+                                  aria-label={`Return value for ${item.product_name}`}
+                                  className="w-28 rounded border px-2 py-1 text-right disabled:bg-gray-100"
+                                />
                               </td>
                             </tr>
                           ))}
@@ -697,7 +753,7 @@ export default function Returns() {
                   </div>
 
                   <div className="flex justify-between rounded-lg bg-gray-50 p-4">
-                    <span className="font-semibold">Estimated refund</span>
+                    <span className="font-semibold">Total return value</span>
                     <span className="text-lg font-bold">{money(estimatedRefund)}</span>
                   </div>
 
@@ -808,13 +864,12 @@ export default function Returns() {
               </div>
 
               <div className="flex justify-between rounded-lg bg-gray-50 p-4">
-                <span className="font-semibold">Total refund</span>
+                <span className="font-semibold">Returned item value</span>
                 <span className="text-lg font-bold">{money(selectedReturn.refund_amount)}</span>
               </div>
 
               {selectedReturn.status === "DRAFT" &&
-                (!selectedReturn.items?.length ||
-                  Number(selectedReturn.refund_amount || 0) <= 0) && (
+                !selectedReturn.items?.length && (
                   <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                     This draft has no saved return items. Cancel it, then create a new return and select a quantity for at least one item.
                   </p>
@@ -822,42 +877,92 @@ export default function Returns() {
 
               {selectedReturn.status === "DRAFT" && canApproveReturns && (
                 <div className="space-y-4 border-t pt-4">
-                  <h3 className="font-semibold">Approve return and process refund</h3>
+                  <h3 className="font-semibold">Settle return or exchange</h3>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-sm font-medium">
-                        Refund method
-                      </label>
+                    <label className="block text-sm font-medium">
+                      Settlement
                       <select
-                        value={refundMethod}
-                        onChange={(event) => setRefundMethod(event.target.value)}
-                        className="w-full rounded-lg border px-3 py-2.5"
+                        value={settlementDirection}
+                        onChange={(event) => {
+                          const direction = event.target.value;
+                          setSettlementDirection(direction);
+                          setSettlementAmount(
+                            direction === "REFUND"
+                              ? Number(selectedReturn.refund_amount || 0).toFixed(2)
+                              : ""
+                          );
+                          setRefundMethod("");
+                        }}
+                        className="mt-1 w-full rounded-lg border px-3 py-2.5"
                       >
-                        <option value="">Select refund account</option>
-                        <option value="CASH">Cash</option>
-                        <option value="MPESA">M-Pesa</option>
-                        <option value="BANK">Bank</option>
-                        <option value="CARD">Card</option>
-                        <option value="OTHER">Other</option>
+                        <option value="REFUND">Refund money to customer</option>
+                        <option value="COLLECT">Collect balance from customer</option>
+                        <option value="NONE">No balance due</option>
                       </select>
-                    </div>
+                    </label>
 
-                    <div>
-                      <label className="mb-1 block text-sm font-medium">
-                        Transaction reference
+                    {settlementDirection !== "NONE" && (
+                      <label className="block text-sm font-medium">
+                        {settlementDirection === "REFUND"
+                          ? "Amount to refund (KSh)"
+                          : "Amount customer pays (KSh)"}
+                        <input
+                          type="number"
+                          min="0.01"
+                          max={
+                            settlementDirection === "REFUND"
+                              ? Number(selectedReturn.refund_amount || 0)
+                              : undefined
+                          }
+                          step="0.01"
+                          value={settlementAmount}
+                          onChange={(event) =>
+                            setSettlementAmount(event.target.value)
+                          }
+                          className="mt-1 w-full rounded-lg border px-3 py-2.5"
+                        />
                       </label>
-                      <input
-                        value={refundReference}
-                        onChange={(event) => setRefundReference(event.target.value)}
-                        placeholder="Optional reference"
-                        className="w-full rounded-lg border px-3 py-2.5"
-                      />
-                    </div>
+                    )}
                   </div>
 
+                  {settlementDirection !== "NONE" && Number(settlementAmount) > 0 && (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-sm font-medium">
+                          Payment method
+                        </label>
+                        <select
+                          value={refundMethod}
+                          onChange={(event) => setRefundMethod(event.target.value)}
+                          className="w-full rounded-lg border px-3 py-2.5"
+                        >
+                          <option value="">Select payment method</option>
+                          <option value="CASH">Cash</option>
+                          <option value="MPESA">M-Pesa</option>
+                          <option value="BANK">Bank</option>
+                          <option value="CARD">Card</option>
+                          <option value="OTHER">Other</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-sm font-medium">
+                          Transaction reference
+                        </label>
+                        <input
+                          value={refundReference}
+                          onChange={(event) => setRefundReference(event.target.value)}
+                          placeholder="Optional reference"
+                          className="w-full rounded-lg border px-3 py-2.5"
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   <p className="text-sm text-gray-500">
-                    Approval records the refund against the selected payment method and processes the stock return.
+                    The returned items are added back to stock. For an exchange,
+                    record only the difference paid or refunded here.
                   </p>
 
                   <div className="flex flex-wrap justify-end gap-2">
@@ -875,12 +980,18 @@ export default function Returns() {
                       disabled={
                         saving ||
                         !selectedReturn.items?.length ||
-                        Number(selectedReturn.refund_amount || 0) <= 0
+                        (
+                          settlementDirection !== "NONE" &&
+                          (
+                            Number(settlementAmount) <= 0 ||
+                            !refundMethod
+                          )
+                        )
                       }
                       className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
                     >
                       <CheckCircle size={16} />
-                      {saving ? "Processing..." : "Approve and record refund"}
+                      {saving ? "Processing..." : "Approve return"}
                     </button>
                   </div>
                 </div>
@@ -928,7 +1039,7 @@ export default function Returns() {
               <h2 className="text-2xl font-extrabold tracking-wide">
                 ELECTRONICS POS
               </h2>
-              <p className="mt-1 text-sm text-slate-500">Refund Receipt</p>
+              <p className="mt-1 text-sm text-slate-500">Return Settlement Receipt</p>
               <div className="my-4 border-t border-dashed border-slate-400" />
             </div>
 
@@ -965,7 +1076,7 @@ export default function Returns() {
             <div className="my-4 border-t border-dashed border-slate-400" />
 
             <div className="flex justify-between text-lg font-bold">
-              <span>TOTAL REFUNDED</span>
+              <span>RETURNED ITEM VALUE</span>
               <span>{money(selectedReturn.refund_amount)}</span>
             </div>
 
@@ -975,7 +1086,10 @@ export default function Returns() {
               {(selectedReturn.refund_payments || []).map((payment) => (
                 <div key={payment.id}>
                   <p>
-                    <strong>Refund method:</strong>{" "}
+                    <strong>
+                      {payment.direction === "COLLECT"
+                        ? "Collected by:" : "Refunded by:"}
+                    </strong>{" "}
                     {paymentMethodLabel(payment.payment_method)}
                   </p>
                   <p><strong>Amount:</strong> {money(payment.amount)}</p>

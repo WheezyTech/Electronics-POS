@@ -167,7 +167,7 @@ class DashboardOverviewAPIView(APIView):
 
         refund_payment_totals = SaleRefundPayment.objects.filter(
             sale_return__in=completed_returns
-        ).values("payment_method").annotate(
+        ).values("payment_method", "direction").annotate(
             total=Sum("amount"),
             transactions=Count("id"),
         )
@@ -180,10 +180,14 @@ class DashboardOverviewAPIView(APIView):
                     "transactions": 0,
                     "refund_transactions": 0,
                 }
-            payment_breakdown[method]["refunds"] = row["total"]
-            payment_breakdown[method]["refund_transactions"] = (
-                row["transactions"]
-            )
+            if row["direction"] == SaleRefundPayment.Direction.COLLECT:
+                payment_breakdown[method]["collected"] += row["total"]
+                payment_breakdown[method]["transactions"] += row["transactions"]
+            else:
+                payment_breakdown[method]["refunds"] += row["total"]
+                payment_breakdown[method]["refund_transactions"] += (
+                    row["transactions"]
+                )
 
         daily_sales = sales.filter(
             completed_at__isnull=False

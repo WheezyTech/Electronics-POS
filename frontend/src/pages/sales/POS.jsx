@@ -13,8 +13,9 @@ import {
 import { createReceiptReference } from "../../api/deviceIdentity";
 import { useAuth } from "../../context/AuthContext";
 import ReceiptPreview from "../../components/ReceiptPreview";
+import BarcodeScannerDialog from "../../components/BarcodeScannerDialog";
 import {
-  Search, ScanBarcode, Plus, Minus, Trash2,
+  Search, ScanBarcode, Camera, Plus, Minus, Trash2,
   ShoppingCart, CreditCard
 } from "lucide-react";
 
@@ -130,6 +131,7 @@ export default function POS() {
   const [unitFilter, setUnitFilter] = useState("");
   const [inStockOnly, setInStockOnly] = useState(true);
   const [barcode, setBarcode] = useState("");
+  const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
@@ -476,10 +478,9 @@ export default function POS() {
     });
   };
 
-  const scanBarcode = async (event) => {
-    event.preventDefault();
-    if (!barcode.trim()) return;
-
+  const lookupBarcode = async (code) => {
+    const trimmedCode = code.trim();
+    if (!trimmedCode) return;
     if (!location) {
       setError("Select a stock location before scanning a product.");
       return;
@@ -489,7 +490,7 @@ export default function POS() {
 
     try {
       const response = await api.get("/products/products/lookup/", {
-        params: { code: barcode.trim(), location }
+        params: { code: trimmedCode, location }
       });
 
       const product = getProduct(response.data);
@@ -509,6 +510,11 @@ export default function POS() {
           : "Barcode lookup failed. Check your connection and try again.")
       );
     }
+  };
+
+  const scanBarcode = async (event) => {
+    event.preventDefault();
+    await lookupBarcode(barcode);
   };
 
   const changeQuantity = (id, amount) => {
@@ -1125,10 +1131,21 @@ export default function POS() {
                 />
               </div>
               <button
+                type="submit"
                 disabled={loading || isLoadingDraft}
                 className="rounded-lg bg-slate-800 px-5 text-white disabled:opacity-50"
               >
                 Scan
+              </button>
+              <button
+                type="button"
+                onClick={() => setBarcodeScannerOpen(true)}
+                disabled={!location || loading || isLoadingDraft}
+                aria-label="Open camera barcode scanner"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 text-slate-700 disabled:opacity-50"
+              >
+                <Camera size={18} />
+                <span className="hidden sm:inline">Camera</span>
               </button>
             </form>
 
@@ -1623,6 +1640,16 @@ export default function POS() {
           sale={receiptSale}
           onClose={() => setReceiptSale(null)}
           autoPrint
+        />
+      )}
+      {barcodeScannerOpen && (
+        <BarcodeScannerDialog
+          onClose={() => setBarcodeScannerOpen(false)}
+          onDetected={(code) => {
+            setBarcodeScannerOpen(false);
+            setBarcode(code);
+            lookupBarcode(code);
+          }}
         />
       )}
     </div>
