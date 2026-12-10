@@ -273,7 +273,7 @@ export default function Gas() {
     notes: "", reference: "",
   });
 
-  const [refill, setRefill] = useState({ location: "", brand: "", customer_brand: "", size: "", quantity: "1", refill_price: "", payment_method: "", bank_name: "", customer_name: "", customer_phone: "", transaction_reference: "" });
+  const [refill, setRefill] = useState({ location: "", brand: "", customer_brand: "", size: "", quantity: "1", refill_price: "", payment_method: "", bank_name: "", customer_name: "", customer_phone: "", transaction_reference: "", payment_status: "PAID" });
   const [additionalRefills, setAdditionalRefills] = useState([]);
   const [exchange, setExchange] = useState({ location: "", brand: "", size: "", quantity: "1", refill_payment: "", payment_method: "", bank_name: "", customer_name: "", customer_phone: "", transaction_reference: "" });
   const [sale, setSale] = useState({ location: "", brand: "", size: "", status: "FULL", quantity: "1", selling_price: "", deposit_amount: "", includes_gas: true, payment_method: "", bank_name: "", customer_name: "", customer_phone: "", transaction_reference: "", accessories: "" });
@@ -749,11 +749,13 @@ export default function Gas() {
         <Card title="Gas refill checkout">
           <form onSubmit={async (e) => {
             e.preventDefault();
-            const paymentPayload = buildSplitPayments(
-              refillSplitMode,
-              refillPayments,
-              refillAmountDue
-            );
+            const paymentPayload = refill.payment_status === "UNPAID"
+              ? {}
+              : buildSplitPayments(
+                  refillSplitMode,
+                  refillPayments,
+                  refillAmountDue
+                );
             if (paymentPayload.error) {
               setError(paymentPayload.error);
               return;
@@ -881,19 +883,36 @@ export default function Gas() {
                     <p className="text-sm text-slate-500">Select a payment method or split the amount.</p>
                   </div>
                 </div>
-                <PaymentFields
-                  paymentMethod={refill.payment_method}
-                  onPaymentMethodChange={(value) => setRefill({...refill, payment_method: value, bank_name: value === "BANK" ? refill.bank_name : ""})}
-                  bankName={refill.bank_name}
-                  onBankNameChange={(value) => setRefill({...refill, bank_name: value})}
-                  transactionReference={refill.transaction_reference}
-                  onTransactionReferenceChange={(value) => setRefill({...refill, transaction_reference: value})}
-                  splitMode={refillSplitMode}
-                  onSplitModeChange={setRefillSplitMode}
-                  payments={refillPayments}
-                  onPaymentsChange={setRefillPayments}
-                  totalDue={refillAmountDue}
-                />
+                <label className="mb-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
+                  <input
+                    type="checkbox"
+                    checked={refill.payment_status === "UNPAID"}
+                    onChange={(event) => setRefill({
+                      ...refill,
+                      payment_status: event.target.checked ? "UNPAID" : "PAID",
+                    })}
+                  />
+                  Mark this refill unpaid
+                </label>
+                {refill.payment_status === "UNPAID" ? (
+                  <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                    This refill will be recorded as unpaid in sales history. A store manager or administrator can mark it paid later.
+                  </p>
+                ) : (
+                  <PaymentFields
+                    paymentMethod={refill.payment_method}
+                    onPaymentMethodChange={(value) => setRefill({...refill, payment_method: value, bank_name: value === "BANK" ? refill.bank_name : ""})}
+                    bankName={refill.bank_name}
+                    onBankNameChange={(value) => setRefill({...refill, bank_name: value})}
+                    transactionReference={refill.transaction_reference}
+                    onTransactionReferenceChange={(value) => setRefill({...refill, transaction_reference: value})}
+                    splitMode={refillSplitMode}
+                    onSplitModeChange={setRefillSplitMode}
+                    payments={refillPayments}
+                    onPaymentsChange={setRefillPayments}
+                    totalDue={refillAmountDue}
+                  />
+                )}
               </section>
             </div>
 
@@ -1435,7 +1454,7 @@ export default function Gas() {
               </div>
             </Card>
           <Card title={`Refills · ${refills.length}`}>
-            <Table headers={["Date", "Reference", "Cashier", "Location", "Brand", "Size", "Quantity", "Tax", "Payment method", "Amount", "Actions"]}>
+            <Table headers={["Date", "Reference", "Cashier", "Location", "Brand", "Size", "Quantity", "Tax", "Payment method", "Payment status", "Amount", "Actions"]}>
               {refills.map((item) => (
                 <tr key={item.id} className="border-t">
                   <td>{dateTimeMillis(item.created_at)}</td>
@@ -1447,16 +1466,40 @@ export default function Gas() {
                   <td>{item.total_quantity ?? item.quantity}</td>
                   <td>{money(item.tax_amount)}</td>
                   <td><PaymentMethodBadges transaction={item} /></td>
+                  <td>
+                    {item.payment_status === "UNPAID" ? (
+                      <span className="inline-flex rounded-full bg-red-100 px-2 py-1 text-xs font-semibold text-red-700">UNPAID</span>
+                    ) : (
+                      <span className="inline-flex rounded-full bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-700">PAID</span>
+                    )}
+                  </td>
                   <td>{money(item.tax_included ? item.total_amount : Number(item.total_amount) + Number(item.tax_amount || 0))}</td>
                   <td>
                     <div className="flex items-center gap-2">
                       <button type="button" onClick={() => setSelectedGasSale({ type: "REFILL", data: item })} className="inline-flex items-center gap-1 text-blue-700"><Eye size={14}/> View</button>
                       <button type="button" onClick={() => setReceiptSale(buildGasReceipt(item, "GAS REFILL"))} className="inline-flex items-center gap-1 text-slate-700"><Printer size={14}/> Print</button>
+                      {item.payment_status === "UNPAID" && canManageGas && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await api.post(`/gas/refills/${item.id}/mark_paid/`);
+                              setMessage("Refill marked paid.");
+                              await load();
+                            } catch (markError) {
+                              setError(markError?.response?.data?.detail || "Could not mark refill as paid.");
+                            }
+                          }}
+                          className="inline-flex items-center rounded-lg bg-emerald-600 px-2 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Mark paid
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
               ))}
-              {!refills.length && <tr><td colSpan="11" className="py-3 text-slate-500">No refills found</td></tr>}
+              {!refills.length && <tr><td colSpan="12" className="py-3 text-slate-500">No refills found</td></tr>}
             </Table>
           </Card>
           <Card title={`Cylinder exchanges · ${exchanges.length}`}>
@@ -1663,6 +1706,12 @@ export default function Gas() {
                   <p className="mt-1 text-sm text-slate-900">Not recorded</p>
                 )}
               </div>
+              {selectedGasSale.type === "REFILL" && (
+                <Detail
+                  label="Payment status"
+                  value={selectedGasSale.data.payment_status === "UNPAID" ? "UNPAID" : "PAID"}
+                />
+              )}
               <Detail
                 label="Payment reference"
                 value={selectedGasSale.data.payments?.length

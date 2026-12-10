@@ -390,6 +390,38 @@ class ProductOpeningStockTests(TestCase):
             StockMovement.objects.filter(balance__product=product).exists()
         )
 
+    def test_existing_product_barcode_can_be_linked_without_stock(self):
+        product_response = self.client.post(
+            reverse('products-list'),
+            self.payload,
+            format='json',
+        )
+        self.assertEqual(product_response.status_code, 201, product_response.data)
+        product_id = product_response.data['id']
+        self.assertFalse(
+            StockBalance.objects.filter(product_id=product_id).exists()
+        )
+
+        barcode_response = self.client.post(
+            reverse('barcodes-list'),
+            {
+                'product': product_id,
+                'barcode': 'NO-STOCK-LINKED-CODE',
+                'barcode_type': 'CODE128',
+            },
+            format='json',
+        )
+
+        self.assertEqual(barcode_response.status_code, 201, barcode_response.data)
+        self.assertEqual(barcode_response.data['product'], product_id)
+        self.assertEqual(
+            barcode_response.data['barcode'],
+            'NO-STOCK-LINKED-CODE',
+        )
+        self.assertFalse(
+            StockBalance.objects.filter(product_id=product_id).exists()
+        )
+
     def test_opening_stock_is_rolled_back_for_inactive_product(self):
         response = self.client.post(
             reverse('products-list'),

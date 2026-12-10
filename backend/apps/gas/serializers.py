@@ -175,6 +175,7 @@ class GasRefillSerializer(serializers.ModelSerializer):
     size_name = serializers.CharField(source="size.name", read_only=True)
     location_name = serializers.CharField(source="location.name", read_only=True)
     recorded_by_name = serializers.CharField(source="recorded_by.username", read_only=True)
+    paid_by_name = serializers.CharField(source="paid_by.username", read_only=True)
 
     class Meta:
         model = GasRefill

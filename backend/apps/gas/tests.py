@@ -384,6 +384,55 @@ class GasExchangeTests(TestCase):
         stock.refresh_from_db()
         self.assertEqual(stock.full_quantity, 1)
 
+    def test_unpaid_refill_is_recorded_without_payments(self):
+        GasStock.objects.create(
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            full_quantity=2,
+        )
+
+        response = self.client.post(
+            "/api/gas/refills/create_refill/",
+            {
+                "location": self.location.pk,
+                "brand": self.brand.pk,
+                "size": self.size.pk,
+                "quantity": 1,
+                "refill_price": "100.00",
+                "payment_status": "UNPAID",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        refill = GasRefill.objects.get()
+        self.assertEqual(refill.payment_status, GasRefill.PaymentStatus.UNPAID)
+        self.assertFalse(refill.payments.exists())
+
+    def test_store_manager_can_mark_unpaid_refill_paid(self):
+        refill = GasRefill.objects.create(
+            reference="UNPAID-REFILL",
+            location=self.location,
+            brand=self.brand,
+            size=self.size,
+            refill_price="100.00",
+            total_amount="100.00",
+            payment_status=GasRefill.PaymentStatus.UNPAID,
+            recorded_by=self.user,
+        )
+
+        response = self.client.post(
+            f"/api/gas/refills/{refill.pk}/mark_paid/",
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        refill.refresh_from_db()
+        self.assertEqual(refill.payment_status, GasRefill.PaymentStatus.PAID)
+        self.assertEqual(refill.paid_by, self.user)
+        self.assertIsNotNone(refill.paid_at)
+
     def test_refill_records_split_payment_allocations(self):
         GasStock.objects.create(
             location=self.location,

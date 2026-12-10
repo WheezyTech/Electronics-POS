@@ -589,6 +589,28 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
             queryset = queryset.filter(created_at__date__lte=date_to)
         return queryset
 
+    @action(detail=True, methods=["post"])
+    def mark_paid(self, request, pk=None):
+        user = request.user
+        if not (
+            user.is_superuser
+            or getattr(user, "role", "") in {
+                "ADMINISTRATOR",
+                "STORE_MANAGER",
+            }
+        ):
+            raise PermissionDenied("Only an administrator or store manager can mark a refill as paid.")
+
+        refill = self.get_object()
+        if refill.payment_status == GasRefill.PaymentStatus.PAID:
+            return Response(GasRefillSerializer(refill).data)
+
+        refill.payment_status = GasRefill.PaymentStatus.PAID
+        refill.paid_at = timezone.now()
+        refill.paid_by = user
+        refill.save(update_fields=["payment_status", "paid_at", "paid_by"])
+        return Response(GasRefillSerializer(refill).data)
+
     @action(detail=False, methods=["post"])
     @transaction.atomic
     def create_refill(self, request):
@@ -668,7 +690,17 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
         )
         tax_rate, tax_amount, tax_included = get_transaction_tax(total)
         amount_due = total if tax_included else total + tax_amount
-        payments = validate_gas_payments(data, amount_due)
+        payment_status = data.get("payment_status", "PAID")
+        if payment_status not in (
+            GasRefill.PaymentStatus.PAID,
+            GasRefill.PaymentStatus.UNPAID,
+        ):
+            raise ValidationError({"payment_status": "Invalid payment status."})
+        payments = (
+            None
+            if payment_status == GasRefill.PaymentStatus.UNPAID
+            else validate_gas_payments(data, amount_due)
+        )
         payment_method, bank_name, transaction_reference = legacy_payment_fields(
             data,
             payments,
@@ -692,6 +724,7 @@ class RefillViewSet(viewsets.ReadOnlyModelViewSet):
             payment_method=payment_method,
             bank_name=bank_name,
             transaction_reference=transaction_reference,
+            payment_status=payment_status,
             recorded_by=request.user,
         )
         GasRefillItem.objects.bulk_create([

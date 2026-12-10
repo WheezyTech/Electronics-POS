@@ -38,6 +38,8 @@ export default function Barcodes() {
   const [success, setSuccess] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
+  const [productSearch, setProductSearch] = useState("");
+  const [showProductsWithBarcodes, setShowProductsWithBarcodes] = useState(false);
   const [form, setForm] = useState(initialForm);
 
   const getList = (data) =>
@@ -91,6 +93,21 @@ export default function Barcodes() {
         .includes(term) ||
       String(product?.name || "").toLowerCase().includes(term) ||
       String(product?.sku || "").toLowerCase().includes(term)
+    );
+  });
+
+  const selectableProducts = products.filter((product) => {
+    const hasBarcode = (product.barcodes || []).length > 0;
+    const term = productSearch.trim().toLowerCase();
+    const matchesSearch =
+      !term ||
+      [product.name, product.sku, product.model_number].some((value) =>
+        String(value || "").toLowerCase().includes(term)
+      );
+
+    return (
+      (showProductsWithBarcodes || !hasBarcode) &&
+      matchesSearch
     );
   });
 
@@ -205,13 +222,15 @@ export default function Barcodes() {
               setError("");
               setSuccess("");
               setForm(initialForm);
+              setProductSearch("");
+              setShowProductsWithBarcodes(false);
               setShowForm(true);
               setShowScanner(true);
             }}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
           >
             <Plus size={17} />
-            Add Barcode
+            Scan & Link Product Barcode
           </button>
         </div>
       </div>
@@ -326,7 +345,8 @@ export default function Barcodes() {
               <div>
                 <h2 className="text-lg font-bold">Add Product Barcode</h2>
                 <p className="text-sm text-gray-500">
-                  Link a barcode to an existing product.
+                  Scan the product’s code and link it to an existing product.
+                  This does not add or change stock.
                 </p>
               </div>
 
@@ -339,8 +359,29 @@ export default function Barcodes() {
             </div>
 
             <form onSubmit={saveBarcode} className="space-y-4 p-5">
+              <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800">
+                Use this for products already in the catalog that don’t have a
+                barcode linked yet. No inventory entry or stock quantity is needed.
+              </div>
+
               <label className="block">
                 <span className="mb-1 block text-sm font-medium">Product</span>
+                <input
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  className="mb-2 w-full rounded-lg border p-2.5 text-sm"
+                  placeholder="Find product by name, SKU or model..."
+                />
+                <label className="mb-2 flex items-center gap-2 text-xs text-gray-600">
+                  <input
+                    type="checkbox"
+                    checked={showProductsWithBarcodes}
+                    onChange={(e) =>
+                      setShowProductsWithBarcodes(e.target.checked)
+                    }
+                  />
+                  Also show products that already have a barcode
+                </label>
                 <select
                   required
                   value={form.product}
@@ -350,12 +391,18 @@ export default function Barcodes() {
                   className="w-full rounded-lg border p-2.5 text-sm"
                 >
                   <option value="">Select product</option>
-                  {products.map((product) => (
+                  {selectableProducts.map((product) => (
                     <option key={product.id} value={product.id}>
                       {product.name} — {product.sku}
                     </option>
                   ))}
                 </select>
+                {selectableProducts.length === 0 && (
+                  <span className="mt-1 block text-xs text-amber-700">
+                    No matching products without barcodes. Search again or show
+                    products that already have a barcode.
+                  </span>
+                )}
               </label>
 
               <label className="block">

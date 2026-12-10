@@ -256,6 +256,10 @@ class GasRefill(models.Model):
         CARD = "CARD", "Card"
         OTHER = "OTHER", "Other"
 
+    class PaymentStatus(models.TextChoices):
+        PAID = "PAID", "Paid"
+        UNPAID = "UNPAID", "Unpaid"
+
     reference = models.CharField(max_length=50, unique=True)
     location = models.ForeignKey(StockLocation, on_delete=models.PROTECT)
     brand = models.ForeignKey(GasBrand, on_delete=models.PROTECT)
@@ -283,6 +287,20 @@ class GasRefill(models.Model):
         max_length=20, choices=GasBank.choices, blank=True, default=""
     )
     transaction_reference = models.CharField(max_length=100, blank=True)
+    payment_status = models.CharField(
+        max_length=10,
+        choices=PaymentStatus.choices,
+        default=PaymentStatus.PAID,
+        db_index=True,
+    )
+    paid_at = models.DateTimeField(null=True, blank=True)
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="paid_gas_refills",
+    )
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
 
