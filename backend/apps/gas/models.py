@@ -5,6 +5,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
 from django.core.validators import MinValueValidator
+from django.utils import timezone
 
 from apps.inventory.models import StockLocation
 from apps.purchases.models import Supplier
@@ -302,7 +303,7 @@ class GasRefill(models.Model):
         related_name="paid_gas_refills",
     )
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         ordering = ["-created_at"]

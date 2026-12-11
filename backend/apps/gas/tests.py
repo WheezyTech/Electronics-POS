@@ -2,7 +2,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.contrib import admin
+from django.test import RequestFactory, TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -45,6 +46,15 @@ class GasExchangeTests(TestCase):
         self.location = StockLocation.objects.create(name="Gas Store", code="GAS")
         self.brand = GasBrand.objects.create(name="Total")
         self.size = GasCylinderSize.objects.create(name="13kg", weight_kg=13)
+
+    def test_admin_can_set_refill_created_at(self):
+        from .admin import GasRefillAdmin
+
+        request = RequestFactory().get("/admin/gas/gasrefill/add/")
+        request.user = self.user
+        form = GasRefillAdmin(GasRefill, admin.site).get_form(request)
+
+        self.assertIn("created_at", form.base_fields)
 
     def test_report_lists_low_stock_and_due_inspection_alerts(self):
         zero_stock_brand = GasBrand.objects.create(name="Zero stock")
